@@ -1318,9 +1318,24 @@ def _process_batch(packets: list[Packet]) -> None:
         if pkt.direction == "out":
             from detection.aiwatch import AI_SERVICES as _AISVC
             from detection.aiwatch import match_service as _msvc
+            from detection.presence import AI_MIN_B as _AI_MIN
+            from detection.presence import NONAI_MIN_B as _NONAI_MIN
             _svc = _msvc(_hostname_lc)
-            if _svc:
-                pa = presencew.grade(pkt.process_name or "", _AISVC[_svc]["name"], pkt.size)
+            # EN: Presence grading covers every documented trigger
+            #     (deep-signals.md): AI providers past a small floor that
+            #     keeps plain requests silent, plus any destination once
+            #     the rolling upload crosses NONAI_MIN_B (new-rare-
+            #     destination / mass-upload coverage, #160).
+            # FR: La note de présence couvre tous les déclencheurs
+            #     documentés : providers IA passé un petit plancher qui
+            #     garde les requêtes simples silencieuses, plus toute
+            #     destination dès que l'upload cumulé dépasse NONAI_MIN_B.
+            if pkt.process_name:
+                pa = presencew.grade(
+                    pkt.process_name,
+                    _AISVC[_svc]["name"] if _svc else (_hostname_lc or remote_ip),
+                    pkt.size,
+                    min_bytes=_AI_MIN if _svc else _NONAI_MIN)
                 if pa:
                     pal = Alert(type=pa["type"], severity=pa["severity"],
                                 message=pa["message"],

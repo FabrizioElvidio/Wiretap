@@ -46,9 +46,62 @@ import re
 import subprocess
 import threading
 import time
+from collections import deque
 
 INTERACTIVE_S = 30.0
 AMBIENT_S = 300.0
+
+# EN: Rolling evidence window for per-(process, destination) upload totals.
+#     grade() is fed ONE PACKET AT A TIME, so the bytes must be accumulated
+#     here or the alert can only ever report a single packet's size (#160).
+#     One bucket per second over ten minutes: bounded memory, long enough
+#     to cover the "unattended" horizon (idle > 300 s).
+# FR: Fenêtre glissante de preuve pour les totaux d'upload par
+#     (processus, destination). grade() reçoit UN PAQUET À LA FOIS, les
+#     octets doivent donc être accumulés ici sinon l'alerte ne peut jamais
+#     rapporter que la taille d'un paquet (#160). Un seau par seconde sur
+#     dix minutes : mémoire bornée, assez long pour l'horizon « unattended ».
+FLOW_WINDOW_S = 600
+
+# EN: Minimum windowed upload for a NON-AI destination before presence
+#     grading is worth an alert ("mass upload" trigger from
+#     docs/deep-signals.md). AI destinations keep the zero floor: any
+#     unattended byte to them is already sensitive.
+# FR: Upload cumulé minimal vers une destination NON-IA avant qu'une note
+#     de présence vaille une alerte (déclencheur « upload massif » de
+#     docs/deep-signals.md). Les destinations IA gardent un seuil nul :
+#     tout octet envoyé en leur absence est déjà sensible.
+NONAI_MIN_B = 256 * 1024
+
+# EN: Same idea for AI destinations: single API REQUESTS are not uploads,
+#     so a small floor keeps ordinary prompts silent while real sends
+#     alert. Severity bands then rank uploads: warning once past the
+#     floor, critical at 1 MB — and a warning already emitted re-fires as
+#     critical so the alert always carries the real accumulated size
+#     (issue #160).
+# FR: Même idée pour les destinations IA : une REQUÊTE API n'est pas un
+#     upload, un petit plancher garde les prompts ordinaires silencieux
+#     tandis que les vrais envois alertent. Les bandes de sévérité
+#     classent ensuite les uploads : warning après le plancher, critique
+#     à 1 Mo ; un warning déjà émis se réémet en critique pour que
+#     l'alerte porte toujours la taille réellement accumulée (#160).
+AI_MIN_B = 32 * 1024
+CRIT_B = 1024 * 1024
+
+# EN: Idle-probe result TTL. On macOS each probe spawns `ioreg` (35-40 ms
+#     synchronously): uncached, every AI-dest packet stalled the event
+#     loop (#161). A 2 s TTL loses nothing, the classes cut at 30/300 s.
+# FR: Durée de vie du résultat de la sonde d'inactivité. Sur macOS chaque
+#     sonde lance `ioreg` (35-40 ms en synchrone) : sans cache, chaque
+#     paquet vers une destination IA figeait la boucle (#161). Un TTL de
+#     2 s ne perd rien, les classes coupent à 30/300 s.
+IDLE_CACHE_S = 2.0
+
+# EN: Bound on tracked (process, destination) pairs: a flood of fresh
+#     pairs evicts the map rather than growing forever.
+# FR: Borne des couples (processus, destination) suivis : un déluge de
+#     couples nouveaux vide la map plutôt que de croître sans fin.
+MAX_TRACKED_FLOWS = 2000
 
 
 def _idle_macos() -> float | None:
@@ -125,28 +178,88 @@ class PresenceWatch:
         self._lock = threading.Lock()
         self._alerted: dict[str, float] = {}
         self._stats = {"interactive": 0, "ambient": 0, "unattended": 0, "unknown": 0}
+        # EN: (proc, dest) → per-second byte buckets for the rolling
+        #     FLOW_WINDOW_S window / FR: seaux d'octets par seconde
+        self._flows: dict[tuple[str, str], deque] = {}
+        # EN: (monotonic ts, idle value) probe cache / FR: cache de la sonde
+        self._idle_cache: tuple[float, float | None] = (0.0, None)
+
+    def _idle(self) -> float | None:
+        """EN: Cached idle probe — at most one OS read per IDLE_CACHE_S.
+        FR: Sonde d'inactivité cachée, au plus une lecture OS par
+        IDLE_CACHE_S."""
+        ts = time.monotonic()
+        with self._lock:
+            if ts - self._idle_cache[0] < IDLE_CACHE_S:
+                return self._idle_cache[1]
+        idle = self._probe(self.sysname)
+        with self._lock:
+            self._idle_cache = (ts, idle)
+        return idle
 
     def grade(self, process_name: str, dest_desc: str,
-              bytes_out: int, now: float | None = None) -> dict | None:
-        """EN: Grade one sensitive outbound event. Returns an alert dict
-        when the machine is unattended, else None (but stats accumulate).
-        FR: noter un événement sortant sensible. Alerte si machine
-        inoccupée, sinon None (les stats s'accumulent quand même)."""
+              bytes_out: int, now: float | None = None,
+              min_bytes: int = 0) -> dict | None:
+        """EN: Grade one outbound packet. Its bytes join the rolling
+        per-(process, destination) window, then the WINDOWED TOTAL is
+        graded against `min_bytes` (0 for sensitive AI destinations, a
+        floor for generic "mass upload" coverage). Returns an alert dict
+        when the machine is unattended, else None (stats accumulate).
+        The per-process dedup runs BEFORE the idle probe so a deduped
+        flood costs a dict lookup, not a subprocess (#161).
+        FR: noter un paquet sortant. Ses octets rejoignent la fenêtre
+        glissante par (processus, destination), puis le TOTAL fenêtré est
+        comparé à `min_bytes`. Alerte si machine inoccupée, sinon None.
+        La déduplication par processus passe AVANT la sonde d'inactivité :
+        un déluge dédupliqué coûte une recherche de dict, pas un
+        sous-processus (#161)."""
         if not self.enabled:
             return None
         now = time.time() if now is None else now
-        idle = self._probe(self.sysname)
+        key = process_name.lower()
+        fkey = (key, dest_desc)
+        with self._lock:
+            # EN: deduped process? Skip the probe entirely — unless the
+            #     flow later crosses the critical band, checked below.
+            # FR: processus dédupliqué : on saute la sonde, sauf si le
+            #     flux franchit ensuite la bande critique (voir plus bas).
+            prev = self._alerted.get(key)
+            deduped = prev is not None and now - prev[0] < 3600
+            if fkey not in self._flows:
+                if len(self._flows) >= MAX_TRACKED_FLOWS:
+                    self._flows.clear()
+                self._flows[fkey] = deque()
+            dq = self._flows[fkey]
+            second = int(now)
+            if dq and dq[-1][0] == second:
+                dq[-1] = (second, dq[-1][1] + bytes_out)
+            else:
+                dq.append((second, bytes_out))
+                if len(dq) > FLOW_WINDOW_S + 1:
+                    dq.popleft()
+            cutoff = second - FLOW_WINDOW_S
+            while dq and dq[0][0] <= cutoff:
+                dq.popleft()
+            total = sum(b for _, b in dq)
+        if total < min_bytes:
+            return None
+        if deduped and not (prev[1] == "warning" and total >= CRIT_B):
+            return None
+        idle = self._idle()
         cls = classify(idle)
+        band = "critical" if total >= CRIT_B else "warning"
         with self._lock:
             self._stats[cls] += 1
-        if cls != "unattended":
-            return None
-        key = process_name.lower()
-        with self._lock:
-            if key in self._alerted and now - self._alerted[key] < 3600:
+            if cls != "unattended":
                 return None
-            self._alerted[key] = now
-        mb = bytes_out / (1024 * 1024)
+            # EN: Re-emit on band upgrade so a growing upload reports its
+            #     real size instead of staying a first-packet "0.0 MB"
+            #     warning for the whole hour (#160).
+            # FR: Réémission à la montée de bande pour qu'un upload qui
+            #     grossit rapporte sa taille réelle au lieu de rester un
+            #     warning « 0.0 MB » du premier paquet pendant une heure.
+            self._alerted[key] = (now, band)
+        mb = total / (1024 * 1024)
         idle_min = (idle or 0) / 60
         return {
             "type": "UNATTENDED_EXFIL",
@@ -155,12 +268,12 @@ class PresenceWatch:
                        f"({idle_min:.0f} min without input) — legitimate tools fire when you type, "
                        f"this did not. Presence is evidence, not verdict: confirm or dismiss.",
             "details": {"process": process_name, "dest": dest_desc,
-                        "bytes_out": bytes_out, "idle_seconds": idle,
+                        "bytes_out": total, "idle_seconds": idle,
                         "presence": cls},
         }
 
     def status(self) -> dict:
-        idle = self._probe(self.sysname)
+        idle = self._idle()
         with self._lock:
             return {"enabled": self.enabled,
                     "current_idle_s": idle,
