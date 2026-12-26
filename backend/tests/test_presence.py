@@ -113,7 +113,7 @@ def test_min_bytes_gates_generic_destinations():
 
 def test_idle_probe_is_cached():
     """EN: The OS idle probe runs at most once per IDLE_CACHE_S no matter
-    the packet rate — on macOS each probe spawns `ioreg`, uncached it
+    the packet rate. On macOS each probe spawns `ioreg`, uncached it
     stalled the event loop on every AI-dest packet (issue #161).
     FR: La sonde d'inactivité OS tourne au plus une fois par IDLE_CACHE_S
     quel que soit le débit : sur macOS chaque sonde lance `ioreg` et,
@@ -128,7 +128,7 @@ def test_idle_probe_is_cached():
 
 def test_deduped_process_never_probes():
     """EN: Once a process is deduped, its packets return before the idle
-    probe even runs — a deduped flood costs a dict lookup, not a
+    probe even runs. A deduped flood costs a dict lookup, not a
     subprocess (issue #161). / FR: Un processus dédupliqué retourne avant
     la sonde : son déluge coûte une recherche de dict, pas un
     sous-processus (#161)."""

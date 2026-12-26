@@ -76,7 +76,7 @@ NONAI_MIN_B = 256 * 1024
 # EN: Same idea for AI destinations: single API REQUESTS are not uploads,
 #     so a small floor keeps ordinary prompts silent while real sends
 #     alert. Severity bands then rank uploads: warning once past the
-#     floor, critical at 1 MB — and a warning already emitted re-fires as
+#     floor, critical at 1 MB; a warning already emitted re-fires as
 #     critical so the alert always carries the real accumulated size
 #     (issue #160).
 # FR: Même idée pour les destinations IA : une REQUÊTE API n'est pas un
@@ -185,7 +185,7 @@ class PresenceWatch:
         self._idle_cache: tuple[float, float | None] = (0.0, None)
 
     def _idle(self) -> float | None:
-        """EN: Cached idle probe — at most one OS read per IDLE_CACHE_S.
+        """EN: Cached idle probe: at most one OS read per IDLE_CACHE_S.
         FR: Sonde d'inactivité cachée, au plus une lecture OS par
         IDLE_CACHE_S."""
         ts = time.monotonic()
@@ -219,7 +219,7 @@ class PresenceWatch:
         key = process_name.lower()
         fkey = (key, dest_desc)
         with self._lock:
-            # EN: deduped process? Skip the probe entirely — unless the
+            # EN: deduped process? Skip the probe entirely, unless the
             #     flow later crosses the critical band, checked below.
             # FR: processus dédupliqué : on saute la sonde, sauf si le
             #     flux franchit ensuite la bande critique (voir plus bas).
