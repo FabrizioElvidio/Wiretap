@@ -91,6 +91,7 @@ export default {  // Navegación
   hint_gateway: 'Esta es tu caja/router de internet — TODO tu tráfico pasa físicamente por él, así que verlo comunicar es normal y esperado.',
   hint_lan_idle: 'Visto en tu red vía la tabla de vecinos — sin datos intercambiados. Una arista discontinua significa « presente », no « hablando ».',
   hint_lan_active: b => `${b} intercambiados — normalmente anuncios automáticos (Bonjour/mDNS, compartición de archivos). Vigílalo si el volumen sube.`,
+  flow_out: "Saliente", flow_in: "Entrante",
   ext_empty: 'Sin conexiones externas todavía — todo lo que hable tu máquina aparecerá aquí.',
   legend_edge_solid: 'línea sólida = tráfico',
   legend_edge_dashed: 'discontinua = visto, sin datos',

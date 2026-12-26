@@ -1,0 +1,20 @@
+.host-map .peer-link.focused, .host-map .peer-link:hover { stroke-opacity: 1 !important }
+.host-map.dense:not(.zoomed) .node:not(:hover) .peer-name { visibility: hidden }
+.host-map .node:hover .peer-name, .host-map .local-name {
+  visibility: visible; paint-order: stroke; stroke: var(--surface); stroke-width: 3px;
+}
+
+/* Alert rings and critical badges persist. Animate only the initial signal. */
+.host-map .status-ping { opacity: 0 }
+@media (prefers-reduced-motion: no-preference) {
+  .host-map .status-ping { animation: wiretap-ping 1.4s linear 2 }
+  .host-map .status-ring[data-kind="alert:warning"] { animation: wiretap-warn 1.5s linear 2 }
+}
+@keyframes wiretap-ping {
+  from { opacity: .8 }
+  to { opacity: 0; r: var(--ping-end) }
+}
+@keyframes wiretap-warn {
+  0%, 100% { opacity: 1 }
+  50% { opacity: .2 }
+}

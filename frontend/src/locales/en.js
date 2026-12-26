@@ -93,6 +93,7 @@ export default {  // Navigation
   hint_gateway: 'This is your internet box/router — ALL your traffic physically passes through it, so seeing it communicate is normal and expected.',
   hint_lan_idle: 'Seen on your network via the neighbour table — no data exchanged. A dashed edge means "present", not "talking".',
   hint_lan_active: b => `${b} exchanged — usually automatic announcements (Bonjour/mDNS, file sharing). Watch it if the volume climbs.`,
+  flow_out: "Outgoing", flow_in: "Incoming",
   ext_empty: "No external connections yet — anything your machine talks to will appear here.",
   legend_edge_solid: 'solid line = traffic',
   legend_edge_dashed: 'dashed = seen, no data',

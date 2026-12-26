@@ -175,7 +175,8 @@ export function useWebSocket(url) {
         if (msg.type === 'update') {
           setNodes(prev => ({ ...prev, [msg.node.id]: msg.node }))
           setEdges(prev => ({ ...prev, [msg.edge.id]: msg.edge }))
-          setPackets(prev => [msg.packet, ...prev].slice(0, 100))
+          const packet = { ...msg.packet, seenAt: performance.now() }
+          setPackets(prev => [packet, ...prev].slice(0, 100))
           const sec = Math.floor(Date.now() / 1000) * 1000
           bwRef.current[sec] = (bwRef.current[sec] || 0) + (msg.packet?.size || 0)
         }
@@ -213,7 +214,9 @@ export function useWebSocket(url) {
           }
           if (msg.packets?.length) {
             const incoming = msg.packets
-            setPackets(prev => [...incoming.slice(-50).reverse(), ...prev].slice(0, 100))
+            const seenAt = performance.now()
+            const latest = incoming.slice(-50).reverse().map(p => ({...p, seenAt}))
+            setPackets(prev => [...latest, ...prev].slice(0, 100))
             const sec = Math.floor(Date.now() / 1000) * 1000
             const bytes = incoming.reduce((sum, p) => sum + (p.size || 0), 0)
             bwRef.current[sec] = (bwRef.current[sec] || 0) + bytes

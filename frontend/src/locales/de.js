@@ -93,6 +93,7 @@ export default {
   hint_gateway: 'Das ist Ihre Internetbox/Ihr Router — IHR gesamter Verkehr läuft physisch darüber, es ist also normal, ihn kommunizieren zu sehen.',
   hint_lan_idle: 'Über die Nachbartabelle im Netz gesehen — keine Daten ausgetauscht. Eine gestrichelte Kante bedeutet „vorhanden“, nicht „spricht“.',
   hint_lan_active: b => `${b} ausgetauscht — meist automatische Meldungen (Bonjour/mDNS, Dateifreigabe). Beobachten, wenn das Volumen steigt.`,
+  flow_out: "Ausgehend", flow_in: "Eingehend",
   ext_empty: 'Noch keine externen Verbindungen — alles, womit Ihr Gerät spricht, erscheint hier.',
   legend_edge_solid: 'durchgezogene Linie = Verkehr',
   legend_edge_dashed: 'gestrichelt = gesehen, keine Daten',

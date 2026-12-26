@@ -93,6 +93,7 @@ export default {  // Navigation
   hint_gateway: 'Questo è il tuo modem/router: TUTTO il tuo traffico passa fisicamente da qui, quindi è normale vederlo comunicare.',
   hint_lan_idle: 'Visto sulla tua rete tramite la tabella dei vicini, senza scambio di dati. Una linea tratteggiata significa "presente", non "sta comunicando".',
   hint_lan_active: b => `${b} scambiati: di solito annunci automatici (Bonjour/mDNS, condivisione file). Tienilo d'occhio se il volume cresce.`,
+  flow_out: "In uscita", flow_in: "In entrata",
   ext_empty: 'Ancora nessuna connessione esterna: qui comparirà tutto ciò con cui il tuo computer comunica.',
   legend_edge_solid: 'linea continua = traffico',
   legend_edge_dashed: 'tratteggiata = visto, nessun dato',

@@ -198,13 +198,12 @@ export default function App() {
       <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
         <div style={{ flex: 1, position: 'relative', overflow: 'hidden' }}>
           {view === 'graph' && (
-            <ForceGraph
+            <ForceGraph packets={filteredPackets}
               nodes={filteredNodes}
               edges={filteredEdges}
               lanDevices={filteredLanDevices}
               alertedNodes={alertedNodes}
               onNodeClick={setSelected}
-              filter={filter}
               localDelimiter={localDelim}
             />
           )}
@@ -960,6 +959,10 @@ function Legend() {
           <span style={{ width: 14, borderTop: '2px dashed var(--text-muted)', flexShrink: 0 }} />
           <span style={{ fontSize: 9, color: 'var(--text-muted)' }}>{t('legend_edge_dashed')}</span>
         </div>
+      </div>
+      <div style={{fontSize:10,display:'flex',gap:10,marginTop:4}}>
+        <span style={{color:'#16a34a'}}>↗ {t('flow_out')}</span>
+        <span style={{color:'#3287f7'}}>↙ {t('flow_in')}</span>
       </div>
       {/* EN: Ring semantics — the colored halo around a node is the safety
               verdict at a glance: green = known & quiet, amber/red pulsing
