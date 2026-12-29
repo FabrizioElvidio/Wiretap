@@ -11,7 +11,7 @@ Your machine talks while you sleep. Wiretap knows the difference between sync an
 [![Release](https://img.shields.io/github/v/release/aixisstudio/Wiretap?style=for-the-badge&color=3ea97c)](https://github.com/aixisstudio/Wiretap/releases/latest)
 [![License: AGPL v3](https://img.shields.io/badge/license-AGPL--3.0-0f172a?style=for-the-badge)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-macOS%20%C2%B7%20Windows%20%C2%B7%20Linux-0f172a?style=for-the-badge)](https://github.com/aixisstudio/Wiretap/releases/latest)
-[![Tests](https://img.shields.io/github/actions/workflow/status/aixisstudio/Wiretap/ci.yml?style=for-the-badge&label=423%20tests)](https://github.com/aixisstudio/Wiretap/actions)
+[![Tests](https://img.shields.io/github/actions/workflow/status/aixisstudio/Wiretap/ci.yml?style=for-the-badge&label=458%20tests)](https://github.com/aixisstudio/Wiretap/actions)
 [![Downloads](https://img.shields.io/github/downloads/aixisstudio/Wiretap/total?style=for-the-badge&color=8b5cf6)](https://github.com/aixisstudio/Wiretap/releases/latest)
 [![Stars](https://img.shields.io/github/stars/aixisstudio/Wiretap?style=for-the-badge&color=gold)](https://github.com/aixisstudio/Wiretap/stargazers)
 
@@ -130,7 +130,7 @@ cd backend && pip install -r requirements.txt && python run_backend.py   # API :
 cd frontend && npm install && npm run dev                                # UI :5173
 ```
 
-Tests: `cd backend && python -m pytest tests/` · `cd frontend && npm test` — **423 tests green on Ubuntu, macOS and Windows CI**. Demo mode for development: `WIRETAP_DEMO=1`.
+Tests: `cd backend && python -m pytest tests/` · `cd frontend && npm test` — **458 tests green on Ubuntu, macOS and Windows CI**. Demo mode for development: `WIRETAP_DEMO=1`.
 
 ## Enterprise & fleet
 

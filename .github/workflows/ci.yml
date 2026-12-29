@@ -43,6 +43,42 @@ jobs:
         run: cd backend && python -m pytest tests/ -v
         shell: bash
 
+  # EN: Tag-only — recompute the real pytest count on main and publish it
+  #     to badges/tests.json + the README badge label, so the website and
+  #     shields always show the current number.
+  # FR: Tags seulement — recalcule le vrai nombre de tests pytest sur main
+  #     et le publie dans badges/tests.json + le badge du README, pour que
+  #     le site et shields affichent toujours le chiffre courant.
+  tests-badge:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: backend
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install dependencies
+        run: pip install -r backend/requirements.txt -r backend/requirements-dev.txt
+      - name: Count tests and publish badge data
+        run: |
+          cd backend
+          N=$(python -m pytest tests/ --collect-only -q | grep -oE '[0-9]+ tests collected' | grep -oE '[0-9]+' | tail -1)
+          test -n "$N" || { echo "::error::could not collect test count"; exit 1; }
+          cd ..
+          mkdir -p badges
+          printf '{"schemaVersion":1,"label":"tests","message":"%s","color":"brightgreen"}\n' "$N" > badges/tests.json
+          sed -i "s/label=[0-9]*%20tests/label=${N}%20tests/; s/[0-9][0-9]* tests green/${N} tests green/" README.md
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add badges/tests.json README.md
+          git commit -m "chore(badges): update test count to $N [skip ci]" || echo "nothing to commit"
+          git push origin HEAD:main
+
   frontend:
     runs-on: ubuntu-latest
     steps:
