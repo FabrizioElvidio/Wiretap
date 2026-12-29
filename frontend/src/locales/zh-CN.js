@@ -93,6 +93,7 @@ export default {
   hint_gateway: '这是您的网络盒子/路由器 — 所有流量都物理经过它，因此看到它通信是正常的。',
   hint_lan_idle: '通过邻居表在网络中发现 — 未交换数据。虚线表示“存在”，而非“在通信”。',
   hint_lan_active: b => `已交换 ${b} — 通常是自动通告（Bonjour/mDNS、文件共享）。若流量上升请留意。`,
+  flow_out: "发出", flow_in: "接收",
   ext_empty: '暂无外部连接 — 您的机器与任何对象的通信都会显示在这里。',
   legend_edge_solid: '实线 = 有流量',
   legend_edge_dashed: '虚线 = 已发现，无数据',

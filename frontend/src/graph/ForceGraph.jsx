@@ -8,7 +8,7 @@
  *     graph *structure* changes — i.e. the SET of node ids or edge ids. On a
  *     busy link the old code rebuilt the whole sim once per WebSocket packet
  *     because `nodes`/`edges` were new objects every render. Now a
- *     `structKey` string (sorted ids) gates the rebuild effect, and a second
+ *     `structKey` string (ids in layout order) gates the rebuild effect, and a second
  *     lightweight effect updates the volatile visuals — edge width, tooltips,
  *     alert rings — by mutating the existing D3 selections in place.
  *     Node positions live in `posCache`, so rebuilds keep the layout stable.
@@ -27,14 +27,16 @@
  *     Les positions des nœuds vivent dans `posCache` : les reconstructions
  *     gardent une mise en page stable.
  */
-import { useEffect, useMemo, useRef } from 'react'
+import { activity, arrows, groupEdges, LIFE } from './flows'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import './graph.css'
 import * as d3 from 'd3'
 import { nodeIconURI } from './icons'
 import { useT } from '../i18n'
 
 /** EN: Edge stroke width scales with logged traffic volume.
  *  FR: La largeur d'arête suit le volume de trafic en échelle log. */
-const edgeWidth = d => d.dashed ? 1 : Math.min(1 + Math.log1p((d.bytes || 0) / 1024), 6)
+const edgeWidth = d => d.dashed ? 1 : Math.min(1 + 0.35 * Math.log1p((d.bytes || 0) / 1024), 2.8)
 
 /** EN: Native tooltip text for a node datum. / FR: Texte d'infobulle native d'un nœud. */
 const nodeTitle = (d, disp) =>
@@ -59,7 +61,16 @@ const radius = d => d.id === 'local' ? 22 : d.category === 'lan_device' ? 18 : 1
 const DELIM_RE = /^(#[0-9a-fA-F]{3,8}|[a-zA-Z]{2,20}|rgba?\(\s*[0-9]{1,3}\s*,\s*[0-9]{1,3}\s*,\s*[0-9]{1,3}\s*(,\s*[0-9.]{1,4}\s*)?\))$/
 const delimColor = v => (typeof v === 'string' && DELIM_RE.test(v.trim())) ? v.trim() : '#f97316'
 
-export default function ForceGraph({ nodes, edges, lanDevices, alertedNodes = new Set(), onNodeClick, filter, localDelimiter = '' }) {
+export default function ForceGraph({ motion = true, nodes, edges: rawEdges, packets, lanDevices, alertedNodes = new Set(), onNodeClick, localDelimiter = '' }) {
+  const edges = useMemo(() => groupEdges(rawEdges), [rawEdges])
+  const [dimensions, resize] = useState('')
+  const geometry = useRef(new Map())
+  const flow = useRef(null)
+  const overlay = useRef(null)
+  const paint = useRef(null)
+  const zoomRef = useRef(null)
+  const interacted = useRef(false)
+  const dense = Object.keys(nodes).length + Object.keys(lanDevices).length > 100
   const svgRef   = useRef(null)
   const gRef     = useRef(null)   // EN: root <g> (zoom target) / FR: <g> racine (cible du zoom)
   const perimG   = useRef(null)   // EN: <g> layer for the LAN perimeter ring / FR: calque <g> du périmètre LAN
@@ -72,7 +83,7 @@ export default function ForceGraph({ nodes, edges, lanDevices, alertedNodes = ne
   const linkSel  = useRef(null)   // EN: d3 selection of edge <line>s / FR: sélection d3 des <line> arêtes
   const labelSel = useRef(null)   // EN: d3 selection of edge <text>s / FR: sélection d3 des <text> arêtes
   const floatPaint = useRef(null) // EN: drift painter shared with rebuilds / FR: peintre de dérive partagé avec les reconstructions
-  const posCache = useRef({})     // EN: { id: {x,y,fx,fy} } / FR: positions persistées
+  const posCache = useRef(Object.create(null))     // EN: { id: {x,y,fx,fy} } / FR: positions persistées
   const zoomTf   = useRef(null)   // EN: last user pan/zoom transform / FR: dernière transformation pan/zoom
   const dataRef  = useRef({ nodes: {}, edges: {}, lanDevices: {} })
   const clickRef = useRef(null)   // EN: latest onNodeClick / FR: dernier onNodeClick
@@ -108,17 +119,17 @@ export default function ForceGraph({ nodes, edges, lanDevices, alertedNodes = ne
   clickRef.current = onNodeClick
 
   /**
-   * EN: Structure signature — sorted node ids + sorted edge ids. The sim is
+   * EN: Structure signature — node and endpoint IDs in layout order. The sim is
    *     rebuilt only when THIS string changes, no matter how often the
    *     byte/packet counters churn.
-   * FR: Signature de structure — ids de nœuds triés + ids d'arêtes triés. La
+   * FR: Signature de structure — identifiants dans l’ordre du graphe. La
    *     sim n'est reconstruite que quand CETTE chaîne change, peu importe la
    *     fréquence des changements de compteurs d'octets/paquets.
    */
   const structKey = useMemo(() => {
-    const nids = [...Object.keys(nodes), ...Object.keys(lanDevices)].sort()
-    const eids = Object.keys(edges).sort()
-    return nids.join(',') + '|' + eids.join(',')
+    const nids = [...Object.keys(nodes), ...Object.keys(lanDevices)]
+    const eids = Object.keys(edges)
+    return JSON.stringify([nids, eids])
   }, [nodes, edges, lanDevices])
 
   // ── One-time scene setup — svg layers, zoom, defs. Never re-runs, so the
@@ -130,9 +141,13 @@ export default function ForceGraph({ nodes, edges, lanDevices, alertedNodes = ne
     svg.selectAll('*').remove()
 
     const zoom = d3.zoom().scaleExtent([0.15, 6]).on('zoom', e => {
+      if (e.sourceEvent) interacted.current = true
+      svg.classed("zoomed", e.transform.k >= 1.25)
       zoomTf.current = e.transform
+      d3.select(overlay.current).attr("transform", e.transform)
       if (gRef.current) gRef.current.attr('transform', e.transform)
     })
+    zoomRef.current = zoom
     svg.call(zoom)
     // EN: Kill the default double-click→zoom-in — during a busy graph a
     //     stray dblclick feels like the app zooming by itself.
@@ -140,20 +155,21 @@ export default function ForceGraph({ nodes, edges, lanDevices, alertedNodes = ne
     //     un dblclick perdu donne l'impression d'un zoom automatique.
     svg.on('dblclick.zoom', null)
 
-    // EN: Arrowhead marker for directed edges. / FR: Marqueur de flèche pour les arêtes dirigées.
-    svg.append('defs').append('marker')
-      .attr('id', 'arrow')
-      .attr('viewBox', '0 -5 10 10')
-      .attr('refX', 22).attr('refY', 0)
-      .attr('markerWidth', 6).attr('markerHeight', 6)
-      .attr('orient', 'auto')
-      .append('path').style('fill', 'var(--text-faint)').attr('d', 'M0,-5L10,0L0,5')
-
+    const observer = new ResizeObserver(([entry]) => {
+      const { width, height } = entry.contentRect
+      if (width && height) resize(Math.round(width) + 'x' + Math.round(height))
+    })
+    observer.observe(svgRef.current)
     const g = svg.append('g')
     gRef.current    = g
     perimG.current  = g.append('g')   // EN: under edges & nodes / FR: sous les arêtes et les nœuds
     linkG.current   = g.append('g')
     labelG.current  = g.append('g')
+    flow.current = d3.select(overlay.current)
+      .selectAll('path').data(['out','in']).join('path').attr('data-direction', d => d)
+      .attr('fill','none').attr('stroke-linecap','round').attr('stroke-linejoin','round')
+      .attr('stroke', d => d === 'out' ? '#16a34a' : '#3287f7')
+      .attr('stroke-width', 2.4).attr('vector-effect','non-scaling-stroke')
     nodeG.current   = g.append('g')
 
     // EN: Reapply the saved transform — fires the handler, so it must run
@@ -162,6 +178,7 @@ export default function ForceGraph({ nodes, edges, lanDevices, alertedNodes = ne
     if (zoomTf.current) svg.call(zoom.transform, zoomTf.current)
 
     return () => {
+      observer.disconnect()
       simRef.current?.stop()
       svg.selectAll('*').remove()
       svg.on('.zoom', null)
@@ -183,10 +200,15 @@ export default function ForceGraph({ nodes, edges, lanDevices, alertedNodes = ne
     const g = gRef.current
     if (!g) return
 
-    const width  = svgRef.current.clientWidth
+    const available = svgRef.current.clientWidth
+    const width = available > 780 ? available - 184 : available
     const height = svgRef.current.clientHeight
 
-    const allNodes = [...Object.values(nodes), ...Object.values(lanDevices)]
+    // D3 mutates coordinates and endpoints. Keep React state immutable.
+    // D3 modifie les coordonnées et les liens. Préserver les données React.
+    if (!width || !height) return
+    const {nodes, edges, lanDevices} = dataRef.current
+    const allNodes = Object.values({...nodes, ...lanDevices}).map(n => ({ ...n }))
     const nodeIds = new Set(allNodes.map(n => n.id))
     // EN: D3 may have already replaced source/target with node objects —
     //     normalize both shapes before filtering.
@@ -196,7 +218,7 @@ export default function ForceGraph({ nodes, edges, lanDevices, alertedNodes = ne
       const src = typeof e.source === 'object' ? e.source.id : e.source
       const tgt = typeof e.target === 'object' ? e.target.id : e.target
       return nodeIds.has(src) && nodeIds.has(tgt)
-    })
+    }).map(e => ({ ...e, source: e.source?.id ?? e.source, target: e.target?.id ?? e.target }))
 
     // EN: Concentric-ring layout — the mental model IS a star: "me" at the
     //     center, my LAN devices on an inner orbit, internet hosts on an
@@ -238,9 +260,18 @@ export default function ForceGraph({ nodes, edges, lanDevices, alertedNodes = ne
     //     aléatoire) au lieu d'exploser depuis le centre. newCount pilote la
     //     boucle de convergence : zéro arrivée = mise en page identique,
     //     brûler 300 ticks de sim serait du pur gaspillage.
+    // Dense graphs use bounded-cost concentric placement. Preserve manual moves.
+    // Disposition concentrique à coût borné pour les grands graphes.
+    let external = 0, lan = 0, extent = ringInner
     let newCount = 0
     allNodes.forEach(n => {
       let c = posCache.current[n.id]
+      if (n.id === 'local') {
+        n.x = n.fx = width / 2
+        n.y = n.fy = height / 2
+        return
+      }
+      if (c && c.dimensions !== dimensions && !c.moved) c = null
       // EN: A cached position that ended up INSIDE the LAN perimeter for an
       //     external host is a layout bug — evict it so the node respawns
       //     on its proper outer ring instead of squatting in the local zone.
@@ -248,6 +279,18 @@ export default function ForceGraph({ nodes, edges, lanDevices, alertedNodes = ne
       //     externe est un bug de mise en page — on l'évince pour que le
       //     nœud réapparaisse sur son anneau externe au lieu de squatter
       //     la zone locale.
+      if (dense) {
+        const internal = n.category === 'lan_device'
+        const i = internal ? lan++ : n.id === 'local' ? 0 : external++
+        const r = internal ? ringInner : n.id === 'local' ? 0 : Math.sqrt(ringOuter ** 2 + i * 3200)
+        const a = internal ? 2 * Math.PI * i / Math.max(1, lanCount) : i * 2.39996323
+        extent = Math.max(extent, r)
+        n.x = c?.moved ? c.x : width / 2 + Math.cos(a) * r
+        n.y = c?.moved ? c.y : height / 2 + Math.sin(a) * r
+        n.fx = n.x; n.fy = n.y
+        return
+      }
+      if (c?.dense && !c.moved) c = null
       if (c && n.id !== 'local') {
         const dx = c.x - width / 2, dy = c.y - height / 2
         const dist = Math.hypot(dx, dy)
@@ -262,7 +305,7 @@ export default function ForceGraph({ nodes, edges, lanDevices, alertedNodes = ne
       if (c) { n.x = c.x; n.y = c.y; n.fx = c.fx; n.fy = c.fy }
       else {
         newCount++
-        const a = Math.random() * Math.PI * 2
+        const a = (external++ + 1) * 2.39996323
         const r = ringOf(n)
         n.x = width / 2 + Math.cos(a) * r
         n.y = height / 2 + Math.sin(a) * r
@@ -277,7 +320,7 @@ export default function ForceGraph({ nodes, edges, lanDevices, alertedNodes = ne
         .velocityDecay(0.55)           // EN: more friction, less overshoot / FR: plus de friction, moins de dépassement
     }
     const sim = simRef.current
-    sim.nodes(allNodes)
+    sim.force("link", null).nodes(allNodes)
     // EN: Link distances must sit AT/ABOVE the outer ring — shorter edges
     //     overpower the radial force at equilibrium and drag external hosts
     //     inside the LAN perimeter.
@@ -337,20 +380,30 @@ export default function ForceGraph({ nodes, edges, lanDevices, alertedNodes = ne
       .data(allEdges, d => d.id)
       .join('line')
       .style('stroke', d => d.color || 'var(--text-faint)')
-      .style('stroke-opacity', d => d.dashed ? 0.35 : 0.55)
+      .style('stroke-opacity', d => d.dashed ? 0.32 : dense ? 0.18 : 0.4)
       .style('stroke-width', edgeWidth)
       .attr('stroke-dasharray', d => d.dashed ? '5,4' : null)
-      .attr('marker-end', d => d.dashed ? null : 'url(#arrow)')
+      .attr('class','peer-link')
+    link.each(function (d) {
+      let title = this.querySelector('title')
+      if (!title) title = d3.select(this).append('title').node()
+      if (title.textContent !== d.label) title.textContent = d.label
+      this.__width = edgeWidth(d)
+    })
+    geometry.current = new Map(allEdges.map((edge, i) => {
+      edge.phase = i * 439 % 1150
+      return [edge.target.ip || edge.target.id, edge]
+    }))
 
     linkSel.current = link
 
     const linkLabel = labelG.current.selectAll('text')
-      .data(allEdges.filter(e => !e.dashed), d => d.id)
+      .data(allEdges.length > 12 ? [] : allEdges, d => d.id)
       .join('text')
       .style('fill', 'var(--text-faint)')
       .attr('font-size', 9)
       .attr('text-anchor', 'middle')
-      .text(d => d.label)
+      .text(d => d.dashed ? '' : d.label)
 
     labelSel.current = linkLabel
 
@@ -361,15 +414,22 @@ export default function ForceGraph({ nodes, edges, lanDevices, alertedNodes = ne
           const en = enter.append('g')
             .attr('class', 'node')
             .attr('cursor', 'pointer')
-            .on('click', (_, d) => clickRef.current?.(d))
-            .call(d3.drag()
+            .on('click', (_, d) => clickRef.current?.(dataRef.current.nodes[d.id] || dataRef.current.lanDevices[d.id] || d))
+            .on('pointerenter', function (_, d) {
+              if (d.id === 'local') return
+              linkSel.current?.filter(e => e.target.id === d.id).classed('focused', true)
+              this.parentNode.appendChild(this)
+            })
+            .on('pointerleave', () => linkSel.current?.classed('focused', false))
+            .call(d3.drag().filter((e,d) => d.id !== 'local' && !e.button && !e.ctrlKey)
               .on('start', (e, d) => { if (!e.active) sim.alphaTarget(0.15).restart(); d.fx = d.x; d.fy = d.y })
               .on('drag',  (e, d) => { d.fx = e.x; d.fy = e.y })
               .on('end',   (e, d) => {
-                if (!e.active) sim.alphaTarget(0)
+                if (!e.active) sim.alphaTarget(0).stop()
+                d.x = d.fx; d.y = d.fy; paint.current?.()
                 // EN: Lock the node where the user dropped it.
                 // FR: Verrouiller le nœud là où l'utilisateur l'a déposé.
-                posCache.current[d.id] = { x: d.x, y: d.y, fx: d.x, fy: d.y }
+                posCache.current[d.id] = { x: d.x, y: d.y, fx: d.x, fy: d.y, moved: true }
               })
             )
 
@@ -381,7 +441,7 @@ export default function ForceGraph({ nodes, edges, lanDevices, alertedNodes = ne
             .style('fill', d => d.color)
             .style('fill-opacity', 0.15)
 
-          en.append('circle')
+          en.append('circle').attr('class','peer-disc')
             .attr('r', radius)
             .style('fill', d => d.color || 'var(--text-faint)')
             .style('fill-opacity', d => d.online === false ? 0.35 : 0.85)
@@ -401,7 +461,7 @@ export default function ForceGraph({ nodes, edges, lanDevices, alertedNodes = ne
             .attr('pointer-events', 'none')
             .attr('opacity', d => d.online === false ? 0.4 : 0.9)
 
-          en.append('text')
+          en.append('text').attr('class', d => d.id === 'local' ? 'local-name' : 'peer-name')
             .attr('y', d => radius(d) + 11)
             .attr('text-anchor', 'middle')
             .style('fill', d => d.category === 'lan_device' ? 'var(--text)' : 'var(--text-dim)')
@@ -425,7 +485,7 @@ export default function ForceGraph({ nodes, edges, lanDevices, alertedNodes = ne
     //     painted here too for freshly-entered nodes.
     // FR: Les anneaux d'alerte sont gérés par l'effet métriques léger —
     //     peints ici aussi pour les nœuds fraîchement entrés.
-    paintAlertRings(node, alertedNodes)
+    paintAlertRings(node, alertedNodes, dataRef.current)
 
     // EN: Named so the synchronous convergence below can paint once —
     //     d3's manual tick() does NOT dispatch events (only the RAF loop
@@ -434,33 +494,50 @@ export default function ForceGraph({ nodes, edges, lanDevices, alertedNodes = ne
     //     fois — le tick() manuel de d3 NE dispatche PAS les événements
     //     (seule la boucle RAF le fait), il faut donc appeler le peintre.
     const renderTick = () => {
-      link
-        .attr('x1', d => d.source.x).attr('y1', d => d.source.y)
-        .attr('x2', d => d.target.x).attr('y2', d => d.target.y)
+      link.each(function ({source:a, target:b}) {
+        if (this.__x1 !== a.x) this.setAttribute('x1', this.__x1 = a.x)
+        if (this.__y1 !== a.y) this.setAttribute('y1', this.__y1 = a.y)
+        if (this.__x2 !== b.x) this.setAttribute('x2', this.__x2 = b.x)
+        if (this.__y2 !== b.y) this.setAttribute('y2', this.__y2 = b.y)
+      })
       linkLabel
         .attr('x', d => (d.source.x + d.target.x) / 2)
         .attr('y', d => (d.source.y + d.target.y) / 2)
-      node.attr('transform', d => `translate(${d.x},${d.y})`)
+      node.each(function(d) {
+        const transform = `translate(${d.x},${d.y})`
+        if (this.__position !== transform) this.setAttribute('transform', this.__position = transform)
+      })
     }
+    paint.current = renderTick
     sim.on('tick', renderTick)
 
     // EN: Converge ONLY when something actually moved — new arrivals need
-    //     ~120 ticks to settle on their ring; with zero arrivals the pinned
+    //     up to 50 ticks to settle on their ring; with zero arrivals the pinned
     //     layout is already final. This is what freezes the UI during busy
     //     traffic otherwise.
     // FR: Converger SEULEMENT quand quelque chose a bougé — les nouveaux
-    //     ont besoin de ~120 ticks pour se poser sur leur anneau ; sans
+    //     ont besoin de 50 itérations au maximum pour se poser sur leur anneau ; sans
     //     arrivée la mise en page épinglée est déjà finale. C'est ça qui
     //     gelait l'UI pendant le trafic dense.
     sim.stop()
     if (newCount > 0) {
       sim.alpha(0.4)
-      const ticks = Math.min(300, 60 + newCount * 6)
+      const ticks = Math.min(50, 16 + newCount * 2)
       for (let i = 0; i < ticks; i++) sim.tick()
     }
+    if (!interacted.current && zoomRef.current) {
+      const bounds = allNodes.reduce((r,n) => Math.max(r,
+        Math.abs(n.x - width/2) / Math.max(1,width/2-48),
+        Math.abs(n.y - height/2) / Math.max(1,height/2-58)),1)
+      const k = dense ? Math.max(.15, Math.min(1, Math.min(width, height-80) / (extent * 2 + 120))) : Math.max(.15,1/bounds)
+      d3.select(svgRef.current).call(zoomRef.current.transform,
+        d3.zoomIdentity.translate(width * (1-k)/2, height * (1-k)/2).scale(k))
+    }
+    const previous = posCache.current
+    posCache.current = Object.create(null)
     allNodes.forEach(n => {
       n.fx = n.x; n.fy = n.y
-      posCache.current[n.id] = { x: n.x, y: n.y, fx: n.x, fy: n.y }
+      posCache.current[n.id] = { x: n.x, y: n.y, fx: n.x, fy: n.y, dense, dimensions, moved: previous[n.id]?.moved }
     })
     renderTick()
     // EN: Repaint WITH drift — the plain tick above wrote base positions.
@@ -470,7 +547,7 @@ export default function ForceGraph({ nodes, edges, lanDevices, alertedNodes = ne
     return () => cancelAnimationFrame(raf)
 
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [structKey])
+  }, [structKey, dimensions, dense])
 
   // ── Metrics refresh — NO simulation restart ──────────────────────────────
   // ── Rafraîchissement des métriques — SANS relancer la simulation ──────────
@@ -484,17 +561,51 @@ export default function ForceGraph({ nodes, edges, lanDevices, alertedNodes = ne
     //     stale copies from the last structural rebuild.
     // FR: Chercher la donnée LA PLUS RÉCENTE par id — les objets liés dans la
     //     sim sont des copies périmées de la dernière reconstruction.
-    const edgeById = new Map(Object.values(edges).map(e => [e.id, e]))
-    const nodeById = new Map(
-      [...Object.values(nodes), ...Object.values(lanDevices)].map(n => [n.id, n])
-    )
+    link.each(function (d) {
+      const value = edges[d.id] || d
+      const width = edgeWidth(value)
+      if (this.__width !== width) this.style.strokeWidth = width
+      this.__width = width
+      if (d.label !== value.label || d.dashed !== value.dashed) {
+        d.label = value.label
+        this.querySelector('title').textContent = d.label
+        labelSel.current?.filter(l => l.id === d.id).text(value.dashed ? '' : d.label)
+      }
+      if (d.dashed !== value.dashed || d.color !== value.color) {
+        Object.assign(d, {dashed:value.dashed, color:value.color})
+        this.style.stroke = value.color || 'var(--text-faint)'
+        this.style.strokeOpacity = value.dashed ? 0.32 : dense ? 0.18 : 0.4
+        if (value.dashed) this.setAttribute('stroke-dasharray','5,4')
+        else this.removeAttribute('stroke-dasharray')
+      }
+    })
+    node.each(function (d) {
+      const value = nodes[d.id] || lanDevices[d.id] || d
+      if (this.__metric === value && this.__locale === t) return
+      this.__metric = value
+      this.__locale = t
+      const title = this.querySelector('title')
+      const label = this.querySelector('text:not(.alert-badge-txt)')
+      const next = nodeTitle(value, displayNameRef.current)
+      const text = nodeLabel(value, displayNameRef.current)
+      if (title && title.textContent !== next) title.textContent = next
+      if (label && label.textContent !== text) label.textContent = text
+      const disc = this.querySelector('.peer-disc')
+      if (disc && (d.color !== value.color || d.online !== value.online || d.category !== value.category || d.device_type !== value.device_type)) {
+        disc.style.fill = value.color || 'var(--text-faint)'
+        disc.style.fillOpacity = value.online === false ? 0.35 : 0.85
+        disc.style.stroke = value.online === false ? 'var(--text-faint)' : 'var(--surface)'
+        if (value.online === false) disc.setAttribute('stroke-dasharray','4,3')
+        else disc.removeAttribute('stroke-dasharray')
+        const icon = this.querySelector('image')
+        icon.setAttribute('href', nodeIconURI(value))
+        icon.setAttribute('opacity', value.online === false ? 0.4 : 0.9)
+        Object.assign(d, {color:value.color, online:value.online, category:value.category, device_type:value.device_type})
+      }
+    })
 
-    link.style('stroke-width', d => edgeWidth(edgeById.get(d.id) || d))
-    node.select('title').text(d => nodeTitle(nodeById.get(d.id) || d, displayNameRef.current))
-    node.select('text').text(d => nodeLabel(nodeById.get(d.id) || d, displayNameRef.current))
-
-    paintAlertRings(node, alertedNodes)
-  }, [nodes, edges, lanDevices, alertedNodes])
+    paintAlertRings(node, alertedNodes, dataRef.current)
+  }, [nodes, edges, lanDevices, alertedNodes, t])
 
   // ── Gentle float — slow sinusoidal drift on top of the pinned layout.
   //     Each node gets a stable phase from its id, so bubbles bob organically
@@ -505,7 +616,7 @@ export default function ForceGraph({ nodes, edges, lanDevices, alertedNodes = ne
   //     ondulent organiquement sans jamais déplacer la mise en page ni la vue.
   //     Les arêtes suivent leurs extrémités — les liens restent collés.
   useEffect(() => {
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    if (!motion || dense || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
 
     // EN: Deterministic phase 0..2π from the node id.
     // FR: Phase déterministe 0..2π dérivée de l'id du nœud.
@@ -527,7 +638,11 @@ export default function ForceGraph({ nodes, edges, lanDevices, alertedNodes = ne
     //     un frame = le « saut » visible quand un nouvel hôte apparaît.
     floatPaint.current = now => {
       t0 = now / 1000
-      nodeSel.current?.attr('transform', d => `translate(${d.x + driftX(d)},${d.y + driftY(d)})`)
+      nodeSel.current?.attr('transform', d => {
+        d.drawX = d.x + driftX(d)
+        d.drawY = d.y + driftY(d)
+        return `translate(${d.drawX},${d.drawY})`
+      })
       linkSel.current
         ?.attr('x1', d => d.source.x + driftX(d.source))
         .attr('y1', d => d.source.y + driftY(d.source))
@@ -538,50 +653,59 @@ export default function ForceGraph({ nodes, edges, lanDevices, alertedNodes = ne
         .attr('y', d => (d.source.y + d.target.y) / 2 + (driftY(d.source) + driftY(d.target)) / 2)
     }
 
-    let raf
+    let raf, last = 0
     const frame = now => {
       raf = requestAnimationFrame(frame)
       if (document.hidden) return                          // EN: free when tab hidden / FR: gratuit onglet caché
+      if (now - last < 40) return
+      last = now
       floatPaint.current(now)
     }
     raf = requestAnimationFrame(frame)
-    return () => { cancelAnimationFrame(raf); floatPaint.current = null }
-  }, [])
-
-  // ── Filter dimming — no simulation restart ───────────────────────────────
-  // ── Estompage par filtre — sans relancer la simulation ────────────────────
-  useEffect(() => {
-    if (!nodeSel.current || !linkSel.current) return
-
-    function matches(d) {
-      if (!filter || (filter.category === 'all' && !filter.text)) return true
-      if (d.id === 'local') return true
-      const { text, category } = filter
-      if (category !== 'all' && d.category !== category) return false
-      if (text) {
-        const t = text.toLowerCase()
-        return (d.label   || '').toLowerCase().includes(t)
-            || (d.ip      || '').toLowerCase().includes(t)
-            || (d.country || '').toLowerCase().includes(t)
-            || (d.org     || '').toLowerCase().includes(t)
-            || (d.hostname|| '').toLowerCase().includes(t)
-      }
-      return true
+    return () => {
+      cancelAnimationFrame(raf)
+      floatPaint.current = null
+      linkSel.current?.each(function () { this.__x1 = this.__y1 = this.__x2 = this.__y2 = null })
+      nodeSel.current?.each(function (d) { delete d.drawX; delete d.drawY; this.__position = null })
+      paint.current?.()
     }
+  }, [motion, dense])
 
-    nodeSel.current.attr('opacity', d => matches(d) ? 1 : 0.1)
-
-    linkSel.current.style('stroke-opacity', d => {
-      const src = typeof d.source === 'object' ? d.source : { id: d.source, category: '' }
-      const tgt = typeof d.target === 'object' ? d.target : { id: d.target, category: '' }
-      return (matches(src) || matches(tgt)) ? (d.dashed ? 0.35 : 0.55) : 0.04
-    })
-  }, [filter])
+  // App filters both endpoints before joining. No additional opacity pass.
+  useEffect(() => {
+    const peers = activity(packets || [], performance.now())
+    const layer = flow.current
+    if (!layer) return
+    if (!peers.size) { layer.attr('d', null); return }
+    const expires = Math.max(...[...peers.values()].flatMap(p => Object.values(p))) + LIFE
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)')
+    let frame, last = -Infinity
+    function draw(now) {
+      if (now - last >= 40) {
+        last = now
+        const paths = arrows(peers, geometry.current, now, zoomTf.current?.k || 1, reduced.matches)
+        layer.each(function (dir) {
+          if (this.getAttribute('d') !== paths[dir]) this.setAttribute('d', paths[dir])
+        })
+      }
+      if (now < expires) {
+        frame = requestAnimationFrame(draw)
+      } else layer.attr('d', null)
+    }
+    frame = requestAnimationFrame(draw)
+    return () => cancelAnimationFrame(frame)
+  }, [packets, structKey])
 
   // EN: Transparent SVG — the AuroraCurtain canvas underneath supplies the
   //     backdrop. / FR: SVG transparent — le canvas AuroraCurtain dessous
   //     fournit la toile de fond.
-  return <svg ref={svgRef} style={{ width: '100%', height: '100%', background: 'transparent' }} />
+  return <>
+    <svg ref={svgRef} className={dense ? 'host-map dense' : 'host-map'} style={{ width: '100%', height: '100%', background: 'transparent' }} />
+    <svg aria-hidden="true" style={{position:'absolute',inset:0,width:'100%',height:'100%',
+      pointerEvents:'none',contain:'strict',willChange:'transform'}}>
+      <g ref={overlay} className="live-flows" />
+    </svg>
+  </>
 }
 
 /**
@@ -593,7 +717,7 @@ export default function ForceGraph({ nodes, edges, lanDevices, alertedNodes = ne
  *     les retire ailleurs. Travaille sur les sélections vivantes, donc ne
  *     coûte rien quand rien n'a changé.
  */
-function paintAlertRings(nodeSel, alertedNodes) {
+function paintAlertRings(nodeSel, alertedNodes, data) {
   // EN: Severity theatre — a critical alert must be UNMISSABLE: a thick
   //     red ring + an expanding radar ping + a "!" badge + a red-tinted
   //     label. Warning gets a pulsing amber ring. An identified online
@@ -605,17 +729,17 @@ function paintAlertRings(nodeSel, alertedNodes) {
   //     appareil LAN identifié/en ligne sans alerte porte un anneau vert
   //     « sûr » fixe. Les alertes info ne peignent rien.
   const RING_COLORS = { critical: '#ef4444', warning: '#f59e0b' }
-  nodeSel.each(function (d) {
-    const g = d3.select(this)
+  nodeSel.each(function (bound) {
+    const d = data.nodes[bound.id] || data.lanDevices[bound.id] || bound
     const sev = alertedNodes.get?.(d.id)
       || (d.alerted ? (d.alert_severity || 'warning') : null)
     const safe = !sev && d.category === 'lan_device'
       && (d.hostname || d.vendor) && d.online !== false
     const want = sev ? `alert:${sev}` : (safe ? 'safe' : null)
 
-    const ring = g.select('circle.status-ring')
-    const have = ring.empty() ? null : ring.attr('data-kind')
-    if (have === want) return
+    if ((this.__ring ?? null) === want) return
+    this.__ring = want
+    const g = d3.select(this)
     // EN: Wipe every decoration layer — ring, ping, badge — then repaint
     //     for the new state.
     // FR: Effacer toutes les couches décoratives — anneau, ping, badge —
@@ -651,20 +775,13 @@ function paintAlertRings(nodeSel, alertedNodes) {
       //     alarm, not a status.
       // FR: … + ping radar qui s'étend et s'estompe — se lit comme une
       //     alarme, pas un statut.
-      const ping = g.insert('circle', ':first-child')
+      g.insert('circle', ':first-child')
         .attr('class', 'status-ping')
         .attr('r', baseR + 6)
         .style('fill', 'none')
         .style('stroke', '#ef4444')
         .style('stroke-width', 2)
-      ping.append('animate')
-        .attr('attributeName', 'r')
-        .attr('values', `${baseR + 6};${baseR + 28}`)
-        .attr('dur', '1.4s').attr('repeatCount', 'indefinite')
-      ping.append('animate')
-        .attr('attributeName', 'stroke-opacity')
-        .attr('values', '0.8;0')
-        .attr('dur', '1.4s').attr('repeatCount', 'indefinite')
+        .style('--ping-end', (baseR + 28) + 'px')
       // EN: "!" badge pinned at the node's top-right.
       // FR: Badge « ! » épinglé en haut à droite du nœud.
       g.append('circle')
@@ -682,9 +799,5 @@ function paintAlertRings(nodeSel, alertedNodes) {
     c.style('stroke', RING_COLORS[sev] || '#f59e0b')
       .style('stroke-opacity', 0.7)
       .style('stroke-width', 1.5)
-      .append('animate')
-      .attr('attributeName', 'stroke-opacity')
-      .attr('values', '0.7;0.1;0.7')
-      .attr('dur', '1.5s').attr('repeatCount', 'indefinite')
   })
 }

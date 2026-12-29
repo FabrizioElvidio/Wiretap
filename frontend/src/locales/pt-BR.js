@@ -93,6 +93,7 @@ export default {
   hint_gateway: 'Este é seu modem/roteador — TODO o seu tráfego passa fisicamente por ele, então vê-lo se comunicando é normal e esperado.',
   hint_lan_idle: 'Visto na rede via tabela de vizinhança — sem troca de dados. Uma aresta tracejada significa "presente", não "conversando".',
   hint_lan_active: b => `${b} trocados — geralmente anúncios automáticos (Bonjour/mDNS, compartilhamento). Observe se o volume subir.`,
+  flow_out: "Saída", flow_in: "Entrada",
   ext_empty: 'Nenhuma conexão externa ainda — tudo com que sua máquina conversa aparecerá aqui.',
   legend_edge_solid: 'linha sólida = tráfego',
   legend_edge_dashed: 'tracejado = visto, sem dados',
