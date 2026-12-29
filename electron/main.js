@@ -717,10 +717,20 @@ function launchBackendElevated() {
     const linuxBackendExe = (process.env.APPIMAGE || backendExe.includes('/.mount_'))
       ? appImageBackendCopy()
       : backendExe
+    // EN: Pipe the elevated child's output into the log file instead of
+    //     dropping it — a backend that fails before binding (glibc too old,
+    //     missing lib, PyInstaller loader error) used to surface only as an
+    //     opaque "backend timeout" (issue #164).
+    // FR: Rediriger la sortie de l'enfant élevé vers le fichier de log au
+    //     lieu de la jeter : un backend qui échoue avant le bind (glibc trop
+    //     vieille, lib manquante, erreur loader PyInstaller) n'apparaissait
+    //     que comme un « backend timeout » opaque (issue #164).
+    fs.mkdirSync(logDir, { recursive: true })
+    const logFd = fs.openSync(logFile, 'a')
     backendProc = spawn(pkexecBin, [
       'env', ...envArgs,
       linuxBackendExe, '--port', String(backendPort),
-    ], { stdio: 'ignore' })
+    ], { stdio: ['ignore', logFd, logFd] })
   }
   backendElevated = true
 

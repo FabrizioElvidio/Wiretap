@@ -8,6 +8,8 @@
 |---|---|---|
 | AppImage | `Wiretap-x86_64.AppImage` | portable, needs `libfuse2`; update info via `latest-linux.yml` |
 | deb | `wiretap-linux-amd64.deb` | standard Debian/Ubuntu install |
+
+> Linux packages require **glibc ≥ 2.35** (built on Ubuntu 22.04 so Debian 12/PureOS and newer are covered). The `.deb` declares `libc6 (>= 2.35)` in its dependencies so an older system refuses the install cleanly instead of failing at launch.
 | snap | `Wiretap-amd64.snap` | strict confinement — see below |
 
 ## Snap — packet capture under confinement

@@ -99,7 +99,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        # EN: ubuntu-22.04 not -latest — the PyInstaller backend links the
+        #     build host's glibc, and ubuntu-latest (2.39) made every binary
+        #     refuse to load on Debian 12 derivatives (glibc 2.36, issue
+        #     #164). Building on 22.04 (glibc 2.35) covers Debian 12 and up.
+        # FR: ubuntu-22.04 et non -latest : le backend PyInstaller lie la
+        #     glibc de l'hôte de build, et ubuntu-latest (2.39) rendait tout
+        #     binaire inutilisable sous Debian 12 et dérivés (glibc 2.36,
+        #     issue #164). Compiler sur 22.04 (glibc 2.35) couvre Debian 12+.
+        os: [ubuntu-22.04, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -167,7 +175,7 @@ jobs:
           npm ci
           npm run build:mac
       - name: Build Electron packages (Linux AppImage + deb)
-        if: matrix.os == 'ubuntu-latest'
+        if: matrix.os == 'ubuntu-22.04'
         shell: bash
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
