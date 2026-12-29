@@ -31,6 +31,7 @@ from __future__ import annotations
 import os
 import socket
 import struct
+import time
 
 # EN: netlink + nfnetlink_queue constants / FR: constantes netlink
 NETLINK_NETFILTER = 12
@@ -41,7 +42,7 @@ NLM_F_ACK = 0x0004
 _SUBSYS_QUEUE = 3                                # NFNL_SUBSYS_QUEUE
 _MSG_PACKET = 0                                  # NFQNL_MSG_PACKET
 _MSG_VERDICT = 1                                 # NFQNL_MSG_VERDICT
-_MSG_CONFIG = 3                                  # NFQNL_MSG_CONFIG
+_MSG_CONFIG = 2                                  # NFQNL_MSG_CONFIG
 
 _CFG_CMD_BIND = 1                                # NFQNL_CFG_CMD_BIND
 _CFG_CMD_PF_BIND = 3                             # NFQNL_CFG_CMD_PF_BIND
@@ -133,7 +134,7 @@ def build_config_cmd(command: int, pf: int, queue: int,
     """EN: NFQNL_MSG_CONFIG carrying one NFQA_CFG_CMD (bind/unbind family
     or queue). / FR: NFQNL_MSG_CONFIG portant une NFQA_CFG_CMD."""
     cmd = _attr(_ATTR_CFG_CMD, struct.pack("!BBH", command, 0, pf))
-    return _msg(_MSG_CONFIG, queue, cmd, seq)
+    return _msg(_MSG_CONFIG, queue, cmd, seq, NLM_F_REQUEST | NLM_F_ACK)
 
 
 def build_config_params(queue: int, seq: int = 0,
@@ -142,7 +143,7 @@ def build_config_params(queue: int, seq: int = 0,
     FR: NFQNL_MSG_CONFIG avec NFQA_CFG_PARAMS — copie du paquet entier."""
     par = _attr(_ATTR_CFG_PARAMS,
                 struct.pack("!IB", copy_range, _COPY_PACKET))
-    return _msg(_MSG_CONFIG, queue, par, seq)
+    return _msg(_MSG_CONFIG, queue, par, seq, NLM_F_REQUEST | NLM_F_ACK)
 
 
 class NfqSocket:
@@ -215,15 +216,22 @@ class NfqSocket:
         `tolerate` avale les échecs (PF_UNBIND échoue normalement)."""
         assert self._fd is not None
         self._fd.send(msg)
-        self._fd.settimeout(timeout)
+        seq = struct.unpack_from("I", msg, 8)[0]
+        deadline = time.monotonic() + timeout
         try:
             while True:
-                data = self._fd.recv(65535)
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    raise TimeoutError
+                self._fd.settimeout(left)
+                data = self._fd.recv(131072)
                 off = 0
                 while off + 16 <= len(data):
                     (length, mtype, _f, _s, _p) = struct.unpack_from(
                         "IHHII", data, off)
-                    if mtype == NLMSG_ERROR and length >= 20:
+                    if length < 16 or off + length > len(data):
+                        break
+                    if mtype == NLMSG_ERROR and _s == seq and length >= 20:
                         err = struct.unpack_from("i", data, off + 16)[0]
                         if err and not tolerate:
                             raise OSError(
