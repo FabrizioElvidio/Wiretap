@@ -4,6 +4,91 @@
 
 All notable changes to Wiretap. / Toutes les modifications notables de Wiretap.
 
+## [1.10.2] : linux stability, exfil detection & community contributions
+
+### Added / Ajouté
+
+- EN: **Application-aware Ask-on-connect** (issue #158, requested by
+  @FabrizioElvidio) : ask-mode verdicts are now remembered per
+  (process, ip, port, protocol) instead of per endpoint only, so curl
+  and Firefox each get their own decision toward the same host. New
+  "Allow once" / "Deny once" buttons answer a single connection without
+  memorizing anything. ASK_VERDICT alerts now carry the process name.
+  FR: **ask-on-connect par application** (issue #158, demandé par
+  @FabrizioElvidio) : les verdicts se souviennent par (processus, ip,
+  port, protocole), chaque app a sa propre décision vers un même hôte.
+  Nouveaux boutons "Allow once" / "Deny once" pour répondre une seule
+  connexion sans rien mémoriser.
+- EN: **`WIRETAP_PKT_QUEUE` environment variable** (issue #148,
+  @phil353556) : the bounded packet queue size is now configurable
+  (1k-500k) for saturated capture hosts like Raspberry Pi.
+  FR: **variable `WIRETAP_PKT_QUEUE`** (issue #148, @phil353556) : la
+  taille de la file de paquets bornée devient configurable.
+
+### Fixed / Corrigé
+
+- EN: **UNATTENDED_EXFIL now reports real totals** (issues #160, #161,
+  reported by S E F A) : per-(process, destination) byte accumulation
+  over the window replaces per-packet grading; the alert re-fires when
+  the band escalates warning to critical; coverage extended beyond AI
+  providers to any destination past 256 KB; the synchronous `ioreg`
+  idle probe is cached (max 1 OS call per 2 s) and deduplicated before
+  probing, fixing UI stalls on macOS.
+  FR: **UNATTENDED_EXFIL rapporte les vrais totaux** (issues #160, #161,
+  signalé par S E F A) : accumulation d'octets par (processus,
+  destination), ré-émission à la montée de bande warning vers critical,
+  couverture étendue à toute destination au-delà de 256 Ko, sonde idle
+  `ioreg` mise en cache (1 appel OS / 2 s max), fin des à-coups UI.
+- EN: **UPLOAD_SPIKE reachable again** (issue #159, fixed by
+  @Mohith-Kumar28 in #162) : per-second byte buckets over the full
+  window replace a 500-packet deque that could never reach the default
+  50 MB threshold.
+  FR: **UPLOAD_SPIKE à nouveau atteignable** (issue #159, corrigé par
+  @Mohith-Kumar28 en #162) : seaux par seconde sur toute la fenêtre.
+- EN: **Linux .deb / AppImage compatibility with older glibc** (issue
+  #164, reported by @sysfu) : the PyInstaller backend is now built on
+  Ubuntu 22.04 (glibc 2.35), the .deb declares `libc6 (>= 2.35)`, and
+  the pkexec backend spawn logs stderr to `logs/backend.log` instead of
+  discarding it behind an opaque "Backend timeout".
+  FR: **compatibilité glibc ancienne pour .deb / AppImage** (issue #164,
+  signalé par @sysfu) : backend compilé sur Ubuntu 22.04 (glibc 2.35),
+  dépendance `libc6 (>= 2.35)` déclarée, stderr pkexec loggé dans
+  `logs/backend.log`.
+- EN: **Linux NFQUEUE enforcement fixed** (@FabrizioElvidio, #166) :
+  the config message used the wrong netlink type (VERDICT_BATCH instead
+  of CONFIG) so the queue stayed inactive on real systems; now uses the
+  correct message type, NLM_F_ACK and sequence-matched ACK handling.
+  FR: **enforcement NFQUEUE Linux corrigé** (@FabrizioElvidio, #166) :
+  mauvais type de message netlink, la file restait inactive.
+- EN: **`/ask` country matching** (@Ahad Hossin, #165) : country names
+  are matched as whole words (no more "Ukraine" matching UK or "usage"
+  matching USA).
+  FR: **correspondance pays dans `/ask`** (@Ahad Hossin, #165) : noms de
+  pays en mots entiers.
+- EN: **Non-ASCII token crash** (Slava Olesik, #147) : a malformed
+  latin-1 token raised TypeError inside compare_digest, returning 500
+  and bypassing the rate limiter.
+  FR: **crash sur jeton non-ASCII** (Slava Olesik, #147) : TypeError
+  dans compare_digest renvoyait 500 et contournait le rate-limiter.
+
+### Changed / Modifié
+
+- EN: **DNS firewall preset `nsfw_netapi`** (Slava Olesik, #149) :
+  ready-made adult-site blocklist, same shape as `malicious_netapi`.
+  FR: **preset DNS `nsfw_netapi`** (Slava Olesik, #149).
+- EN: **Graph readability on dense flows** (@FabrizioElvidio, #167) :
+  viewport-aware fit, adaptive labels, grouped edges, directional
+  arrows only for traffic younger than 1.4 s, reduced-motion support.
+  FR: **lisibilité du graphe en dense** (@FabrizioElvidio, #167) : fit
+  au viewport, labels adaptatifs, arêtes groupées, flèches sur le
+  trafic récent uniquement.
+- EN: dependency updates : electron 45.8.2, fastapi 0.168.4,
+  uvicorn 0.58.0, vite 8.4.5, ruff 0.17.8, pyyaml 6.0.5,
+  lucide-react 1.94.0, semver 7.8.6 (dependabot alert).
+  FR: mises à jour de dépendances : electron 45.8.2, fastapi 0.168.4,
+  uvicorn 0.58.0, vite 8.4.5, ruff 0.17.8, pyyaml 6.0.5,
+  lucide-react 1.94.0, semver 7.8.6.
+
 ## [1.10.1] : linux elevation fixes
 
 ### Fixed / Corrigé
