@@ -113,30 +113,30 @@ from detection import hollow as hollowmod
 from detection.aiwatch import AiWatch
 from detection.anomaly import Alert, AnomalyDetector
 from detection.autorespond import AutoResponder
+from detection.blastradius import BlastRadius
 from detection.canary import CanaryWatch, HoneyPorts
 from detection.customrules import CustomRules
 from detection.deepinspect import DeepInspector, suspicious_module_paths
 from detection.dnsfw import DnsFirewall
 from detection.dnssystem import SystemDns
 from detection.firewall import FirewallManager
+from detection.flowdna import FlowDNA
 from detection.gossip import PeerSync
 from detection.integrity import IntegrityWatcher
 from detection.killchain import KillChain
-from detection.flowdna import FlowDNA
-from detection.perswatch import PersistenceWatch
-from detection.timetravel import TimeTravel
-from detection.blastradius import BlastRadius
-from detection.mcpwatch import McpWatch
 from detection.lineage import LineageWatch
 from detection.llm_local import LocalSlm
+from detection.mcpwatch import McpWatch
 from detection.miner import MinerDetector
 from detection.mlflow import FlowAnomaly
 from detection.netprofile import NetworkProfiler
+from detection.perswatch import PersistenceWatch
 from detection.presence import PresenceWatch
 from detection.secretwatch import SecretWatch
 from detection.sinkresponder import SinkholeResponder
 from detection.supplychain import SupplyChainWatch
 from detection.threatintel import ThreatIntel
+from detection.timetravel import TimeTravel
 from paths import chown_tree, data_dir
 from procutils import spawn_kwargs
 from resolver.dns_geo import (
@@ -270,7 +270,7 @@ def _ask_notify(ctx: dict) -> None:
         asyncio.run_coroutine_threadsafe(
             broadcast({"type": "alert", "alert": ad}), _loop)
     except Exception:                                # noqa: BLE001
-        pass
+        logger.debug("background broadcast dropped", exc_info=True)
 
 
 def _ask_proc_lookup(port: int, proto: str) -> tuple:
@@ -652,7 +652,7 @@ def _own_ips() -> set:
         try:
             _own_ips_cache["ips"] = get_local_ips()
         except Exception:
-            pass
+            logger.debug("local IP refresh failed", exc_info=True)
         _own_ips_cache["ts"] = now
     return _own_ips_cache["ips"]
 
@@ -750,7 +750,7 @@ def _local_hostname() -> str:
         if sys.platform == "darwin":
             out = (subprocess.run(["scutil", "--get", "ComputerName"],
                                  capture_output=True, text=True,
-                                 errors="replace", timeout=3,
+                                 errors="replace", timeout=3, check=False,
                                  **spawn_kwargs()).stdout or "").strip()
             if out:
                 return out
@@ -762,7 +762,7 @@ def _local_hostname() -> str:
             try:
                 out = (subprocess.run(["hostnamectl", "--pretty"],
                                      capture_output=True, text=True,
-                                     errors="replace", timeout=3,
+                                     errors="replace", timeout=3, check=False,
                                      **spawn_kwargs()).stdout or "").strip()
                 if out:
                     return out
@@ -1783,8 +1783,8 @@ async def _drain_loop() -> None:
         if batch:
             try:
                 await broadcast(_process_batch(batch))
-            except Exception as exc:
-                logger.exception("packet batch failed: %s", exc)
+            except Exception:
+                logger.exception("packet batch failed")
         ticks += 1
         # EN: ~10 s — pool-port suspects get their CPU corroboration in an
         #     executor (cpu_percent samples briefly; never on the loop).
@@ -1894,7 +1894,7 @@ async def _feed_loop() -> None:
                             raise ValueError("feed file missing/too large")
                         text = await loop.run_in_executor(
                             None, p.read_text)
-                    added, skipped, parsed, truncated = \
+                    added, _skipped, parsed, truncated = \
                         await loop.run_in_executor(
                             None, _import_blocklist_text, text,
                             kind, action, 5000, malware, min_confidence, threat_type)
@@ -2210,7 +2210,7 @@ def _sniffer_failed(msg: str) -> None:
             "whitelisted_ips": sorted(_whitelisted_ips),
         }), _loop)
     except Exception:                                # noqa: BLE001
-        pass
+        logger.debug("background broadcast dropped", exc_info=True)
 
 
 def _start_capture() -> None:
@@ -2234,10 +2234,9 @@ def _start_capture() -> None:
         # FR: Sonde d'attribution eBPF — le noyau voit chaque connect() même
         #     des processus morts avant le prochain rafraîchissement de la
         #     table. Réglable, silencieusement inactive sans bcc/root.
-        if db.get_setting("ebpf_probe", True):
-            if ebpf.start():
-                _sniffer.set_attribution_probe(ebpf)
-                logger.info("eBPF connect probe active")
+        if db.get_setting("ebpf_probe", True) and ebpf.start():
+            _sniffer.set_attribution_probe(ebpf)
+            logger.info("eBPF connect probe active")
         threading.Thread(target=_sniffer.start, daemon=True).start()
     if demo.enabled():
         _scanner = None
@@ -2281,7 +2280,7 @@ def _current_ssid() -> str:
             iface = (_sniffer.iface if _sniffer else None) or "en0"
             out = subprocess.run(
                 ["ipconfig", "getsummary", iface],
-                capture_output=True, text=True, timeout=3, errors="replace",
+                capture_output=True, text=True, timeout=3, errors="replace", check=False,
                 **spawn_kwargs()).stdout or ""
             for line in out.splitlines():
                 if "SSID :" in line:
@@ -2290,14 +2289,14 @@ def _current_ssid() -> str:
         elif sys.platform.startswith("linux"):
             out = (subprocess.run(
                 ["iwgetid", "-r"], capture_output=True, text=True, timeout=3,
-                errors="replace", **spawn_kwargs()
+                errors="replace", check=False, **spawn_kwargs()
             ).stdout or "").strip()
             if out:
                 ssid = out
         elif sys.platform == "win32":
             out = subprocess.run(
                 ["netsh", "wlan", "show", "interfaces"],
-                capture_output=True, text=True, timeout=3, errors="replace",
+                capture_output=True, text=True, timeout=3, errors="replace", check=False,
                 **spawn_kwargs()).stdout or ""
             for line in out.splitlines():
                 if line.strip().startswith("SSID"):
@@ -2625,7 +2624,7 @@ async def _shutdown_all() -> None:
     try:
         chown_tree(data_dir())
     except Exception:
-        pass
+        logger.debug("data dir chown skipped", exc_info=True)
 
 
 @asynccontextmanager
@@ -2830,7 +2829,7 @@ def _lan_addresses() -> list[str]:
                     if not ip.is_loopback and not ip.is_link_local:
                         out.append(a.address)
     except Exception:                                # noqa: BLE001
-        pass
+        logger.debug("background broadcast dropped", exc_info=True)
     return sorted(set(out))
 
 
@@ -3210,7 +3209,7 @@ async def shutdown() -> dict:
             _stop_capture()
             db.flush()
         except Exception:
-            pass
+            logger.debug("shutdown flush failed", exc_info=True)
         os._exit(0)
 
     asyncio.get_running_loop().call_later(0.5, _exit_soon)
@@ -4457,7 +4456,7 @@ def _collect_indicators() -> list[str]:
                 if isinstance(v, str) and v:
                     out.append(v)
     except Exception:                                # noqa: BLE001
-        pass
+        logger.debug("background broadcast dropped", exc_info=True)
     return list(dict.fromkeys(out))[:4096]
 
 

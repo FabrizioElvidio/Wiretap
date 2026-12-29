@@ -107,7 +107,7 @@ MAX_TRACKED_FLOWS = 2000
 def _idle_macos() -> float | None:
     try:
         out = subprocess.run(
-            ["ioreg", "-c", "IOHIDSystem"],
+            ["ioreg", "-c", "IOHIDSystem"], check=False,
             capture_output=True, text=True, timeout=4).stdout
         m = re.search(r"HIDIdleTime\"\s*=\s*(\d+)", out)
         if m:
@@ -134,7 +134,7 @@ def _idle_windows() -> float | None:
 def _idle_linux() -> float | None:
     try:
         out = subprocess.run(["xprintidle"], capture_output=True,
-                             text=True, timeout=3).stdout.strip()
+                             text=True, timeout=3, check=False).stdout.strip()
         if out.isdigit():
             return int(out) / 1000.0
     except (OSError, subprocess.TimeoutExpired):
