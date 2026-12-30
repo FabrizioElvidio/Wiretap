@@ -212,6 +212,7 @@ export default {
   settings_title: '设置',
   settings_saved: '已保存',
   close: '关闭',
+  motion_effects: '为背景和小型图表启用动画',
   settings_language: '语言 / Language',
   theme_toggle: '浅色 / 深色主题',
   settings_retention: '历史保留',

@@ -70,7 +70,7 @@ function animDur(id) {
 function applyLabelCollision(g, k) {
   const SHOW_AT = 2.5
   if (k < SHOW_AT) {
-    g.selectAll('g.dest .dot-label').attr('display', 'none')
+    g.selectAll('g.dest .dot-label:not([display=none])').attr('display', 'none')
     return
   }
 
@@ -172,18 +172,20 @@ export default function MapView({ nodes, onNodeClick }) {
     // FR: Import embarqué — aucun réseau, fonctionne pareil sous file://
     //     (Electron) et http(s) (navigateur/Docker).
     setWorldTopo(worldTopoJson)
-    navigator.geolocation?.getCurrentPosition(
-      p => setPos([p.coords.longitude, p.coords.latitude]),
-      () => setPos(tzGuess(), true),  // EN: timezone guess / FR: estimation par fuseau
-      { timeout: 4000, maximumAge: 3600000 }
-    )
-    // EN: Electron has no location provider — getCurrentPosition can hang
-    //     forever without ever calling back, leaving userPos null and the
-    //     map blank. Belt-and-braces: force the fallback after 5 s either way.
-    // FR: Electron n'a pas de fournisseur de localisation — getCurrentPosition
-    //     peut rester muet indéfiniment sans jamais rappeler, laissant userPos
-    //     null et la carte vide. Double sécurité : forcer le repli après 5 s.
-    setTimeout(() => setUserPos(pos => { if (pos == null) { setPos(tzGuess(), true) } return pos ?? tzGuess() }), 5000)
+    let active = true
+    const finish = (coords, approx) => {
+      if (!active) return
+      active = false
+      clearTimeout(timer)
+      setPos(coords, approx)
+    }
+    const fallback = () => finish(tzGuess(), true)
+    const timer = setTimeout(fallback, 5000)
+    if (!navigator.geolocation) fallback()
+    else navigator.geolocation.getCurrentPosition(
+      p => finish([p.coords.longitude, p.coords.latitude], false),
+      fallback, { timeout: 4000, maximumAge: 3600000 })
+    return () => { active = false; clearTimeout(timer) }
   }, [])
 
   useEffect(() => {
@@ -378,6 +380,7 @@ export default function MapView({ nodes, onNodeClick }) {
     const geoNodes = Object.values(nodes)
       .filter(n => n.id !== 'local' && n.lat != null && n.lon != null)
 
+    const animate = geoNodes.length <= 100 && !window.matchMedia('(prefers-reduced-motion: reduce)').matches
     // ── Arcs ────────────────────────────────────────────────────────────────
     const arcs = g.select('.arcs').selectAll('path.arc-flow')
       .data(geoNodes, d => d.id)
@@ -388,24 +391,25 @@ export default function MapView({ nodes, onNodeClick }) {
       .attr('pointer-events', 'none')
       .style('animation-duration', d => animDur(d.id))
 
-    arcsEnter.merge(arcs)
-      .attr('d', d => {
+    // Normalized path units avoid synchronous geometry reads.
+    // Les unités normalisées évitent de mesurer chaque courbe.
+    arcsEnter.attr('pathLength', 1).style('stroke-opacity', 0.4)
+    arcsEnter.merge(arcs).each(function (d) {
+      const arc = d3.select(this)
+      if (this.__animate !== animate) {
+        this.__animate = animate
+        arc.style('animation-name', animate ? null : 'none')
+          .attr('stroke-dasharray', animate ? '0.1 0.9' : null)
+      }
+      if (this.__node === d) return
+      if (this.__node?.lat !== d.lat || this.__node?.lon !== d.lon) {
         const [jx, jy] = jitter(d.id)
-        return geoPath({ type: 'LineString', coordinates: [pos, [d.lon + jx, d.lat + jy]] })
-      })
-      .style('stroke', d => d.color || 'var(--text-dim)')
-      .style('stroke-opacity', 0.4)
-      .style('stroke-width', d => Math.min(0.8 + Math.log1p((d.bytes || 0) / 512), 3.5) / k)
-      .each(function () {
-        // EN: pathLength normalizes the dash cycle so CSS animation works
-        //     on any arc length.
-        // FR: pathLength normalise le cycle de pointillés pour que l'animation
-        //     CSS fonctionne quelle que soit la longueur d'arc.
-        const len = this.getTotalLength() || 500
-        d3.select(this)
-          .attr('stroke-dasharray', `${len * 0.1} ${len * 0.9}`)
-          .attr('pathLength', 1)
-      })
+        arc.attr('d', geoPath({ type: 'LineString', coordinates: [pos, [d.lon + jx, d.lat + jy]] }))
+      }
+      this.__node = d
+      arc.style('stroke', d.color || 'var(--text-dim)')
+        .style('stroke-width', Math.min(0.8 + Math.log1p((d.bytes || 0) / 512), 3.5) / k)
+    })
 
     arcs.exit().remove()
 
@@ -421,6 +425,9 @@ export default function MapView({ nodes, onNodeClick }) {
     const all = enter.merge(dotGroups)
 
     all.each(function (d) {
+      if (this.__node === d && this.__animate === animate) return
+      this.__node = d
+      this.__animate = animate
       const [jx, jy] = jitter(d.id)
       const pt = projection([d.lon + jx, d.lat + jy])
       if (!pt) return
@@ -432,8 +439,7 @@ export default function MapView({ nodes, onNodeClick }) {
 
       const pulse = d3.select(this).select('.pulse')
       pulse.attr('r', (r + 3) / k).style('stroke', d.color || 'var(--text-dim)')
-      pulse.selectAll('animate').remove()
-      pulse.append('animate').attr('attributeName', 'stroke-opacity')
+      pulse.selectAll('animate').data(animate ? [true] : []).join('animate').attr('attributeName', 'stroke-opacity')
         .attr('values', '0.5;0;0.5').attr('dur', '3s').attr('repeatCount', 'indefinite')
 
       d3.select(this).select('.dot')
@@ -453,7 +459,7 @@ export default function MapView({ nodes, onNodeClick }) {
         })
     })
 
-    all
+    enter
       .on('mouseover', (e, d) => setTooltip({ x: e.clientX, y: e.clientY, node: d }))
       .on('mouseout',  () => setTooltip(null))
       .on('click',     (_, d) => onNodeClick?.(d))
@@ -463,8 +469,8 @@ export default function MapView({ nodes, onNodeClick }) {
     applyLabelCollision(g, k)
   }
 
-  const geoCount   = Object.values(nodes).filter(n => n.id !== 'local' && n.lat).length
-  const noGeoCount = Object.values(nodes).filter(n => n.id !== 'local' && !n.lat).length
+  const geoCount   = Object.values(nodes).filter(n => n.id !== 'local' && n.lat != null && n.lon != null).length
+  const noGeoCount = Object.values(nodes).filter(n => n.id !== 'local' && (n.lat == null || n.lon == null)).length
 
   return (
     <div style={{ width: '100%', height: '100%', position: 'relative' }}>

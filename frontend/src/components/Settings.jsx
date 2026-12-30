@@ -31,7 +31,7 @@ export function SettingsButton({ onClick }) {
   )
 }
 
-export function SettingsPanel({ onClose, lang, setLang, watchlist = [], onWatchlist, iface }) {
+export function SettingsPanel({ motion, onMotion, onClose, lang, setLang, watchlist = [], onWatchlist, iface }) {
   const { t } = useT()
   const [settings, setSettings] = useState(null)
   const [retention, setRetention] = useState(24)
@@ -330,6 +330,10 @@ export function SettingsPanel({ onClose, lang, setLang, watchlist = [], onWatchl
           </select>
         </div>
 
+        <label style={row}>
+          <span style={label}>{t('motion_effects')}</span>
+          <input type="checkbox" checked={!!motion} onChange={e => onMotion(e.target.checked)} />
+        </label>
         {/* Retention / Rétention */}
         <div style={row}>
           <div>

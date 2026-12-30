@@ -212,6 +212,7 @@ export default {
   settings_title: 'Einstellungen',
   settings_saved: 'Gespeichert',
   close: 'Schließen',
+  motion_effects: 'Hintergrund und kleine Graphen animieren',
   settings_language: 'Sprache / Language',
   theme_toggle: 'Helles / dunkles Design',
   settings_retention: 'Verlaufs-Aufbewahrung',

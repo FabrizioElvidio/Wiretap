@@ -216,6 +216,7 @@ export default {  // Navigation
   settings_title: 'Settings',
   settings_saved: 'Saved',
   close: 'Close',
+  motion_effects: 'Animate background and small graphs',
   settings_language: 'Language / Langue',
   theme_toggle: 'Light / dark theme',
   settings_retention: 'History retention',

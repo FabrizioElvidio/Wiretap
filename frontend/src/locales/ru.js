@@ -212,6 +212,7 @@ export default {
   settings_title: 'Настройки',
   settings_saved: 'Сохранено',
   close: 'Закрыть',
+  motion_effects: 'Анимация фона и небольших графов',
   settings_language: 'Язык / Language',
   theme_toggle: 'Светлая / тёмная тема',
   settings_retention: 'Хранение истории',

@@ -28,7 +28,7 @@ export default function AppsView({ nodes }) {
   // EN: Per-process rollup across all nodes.
   // FR: Agrégat par processus sur tous les nœuds.
   const apps = useMemo(() => {
-    const map = {}
+    const map = Object.create(null)
     for (const node of Object.values(nodes)) {
       if (!node.processes) continue
       for (const [proc, stats] of Object.entries(node.processes)) {
@@ -38,23 +38,24 @@ export default function AppsView({ nodes }) {
         a.destinations.push({ ip: node.ip, label: node.label, bytes: stats.bytes })
       }
     }
-    for (const a of Object.values(map)) {
-      a.destinations.sort((x, y) => y.bytes - x.bytes)
-    }
+
     return Object.values(map).sort((x, y) => y.bytes - x.bytes)
   }, [nodes])
 
   useEffect(() => {
-    if (!expanded) { setHistory([]); return }
+    setHistory([])
+    if (!expanded) return
+    const controller = new AbortController()
     ;(async () => {
       try {
         const base = await apiBase()
         const res = await fetch(
           `${base}/history/process/${encodeURIComponent(expanded)}?minutes=60`,
-          { headers: await authHeaders() }).then(r => r.json())
-        setHistory(res.history || [])
-      } catch { setHistory([]) }
+          { headers: await authHeaders(), signal:controller.signal }).then(r => r.json())
+        if (!controller.signal.aborted) setHistory(res.history || [])
+      } catch { /* No history / Aucun historique */ }
     })()
+    return () => controller.abort()
   }, [expanded])
 
   if (apps.length === 0) {
@@ -110,7 +111,7 @@ export default function AppsView({ nodes }) {
                 <tr>
                   <td colSpan={4} style={{ padding: '8px 8px 16px 24px', background: 'var(--bg)' }}>
                     <div style={{ fontSize: 10, color: 'var(--text-muted)', marginBottom: 6 }}>{t('apps_top_dest')}</div>
-                    {app.destinations.slice(0, 5).map(d => (
+                    {app.destinations.slice().sort((x, y) => y.bytes - x.bytes).slice(0, 5).map(d => (
                       <div key={d.ip} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, color: 'var(--text-dim)', padding: '2px 0' }}>
                         <span style={{ fontFamily: 'monospace' }}>{d.label || d.ip}</span>
                         <span>{fmtBytes(d.bytes)}</span>

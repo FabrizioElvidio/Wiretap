@@ -26,7 +26,7 @@ import { useTheme } from "../theme.js";
 // FR: Plafonner le backing store à 1,5× — du retina plein écran × 5 rubans
 //     est une vraie charge GPU (ça gelait les appels vidéo) ; le grain
 //     re-seedé masque de toute façon la densité réduite.
-const MAX_DPR = 1.5;
+const MAX_DPR = 1.0;
 const MAX_COLORS = 6;
 const MAX_BANDS = 8;
 const MIN_BANDS = 1;
@@ -370,9 +370,10 @@ const createAuroraController = (canvas) => {
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   };
 
-  const tick = () => {
+  let last = 0;
+  const tick = (now) => {
     if (destroyed || !running) return;
-    draw();
+    if (now - last >= 40) { last = now; draw(); }
     frame = requestAnimationFrame(tick);
   };
 
@@ -451,6 +452,7 @@ function useReducedMotionPref() {
  *     construction.
  */
 export default function AuroraCurtain({
+  animated = true,
   bands = DEFAULT_BANDS,
   blur = DEFAULT_BLUR,
   children,
@@ -498,7 +500,7 @@ export default function AuroraCurtain({
       controller.destroy();
       controllerRef.current = null;
     };
-  }, []);
+  }, [animated, shouldReduceMotion]);
 
   useEffect(() => {
     const host = hostRef.current;
@@ -560,7 +562,7 @@ export default function AuroraCurtain({
       ref={hostRef}
       style={{ position: "relative", isolation: "isolate", overflow: "hidden", ...style }}
     >
-      {isSupported ? (
+      {animated && !shouldReduceMotion && isSupported ? (
         <div
           aria-hidden="true"
           style={{ pointerEvents: "none", position: "absolute", inset: 0 }}
@@ -572,7 +574,7 @@ export default function AuroraCurtain({
           aria-hidden="true"
           style={{
             pointerEvents: "none", position: "absolute", inset: 0,
-            opacity: 0.7, filter: "blur(40px)",
+            opacity: 0.28,
             backgroundImage: fallbackBackground,
           }}
         />

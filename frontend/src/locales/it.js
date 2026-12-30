@@ -216,6 +216,7 @@ export default {  // Navigation
   settings_title: 'Impostazioni',
   settings_saved: 'Salvato',
   close: 'Chiudi',
+  motion_effects: 'Anima sfondo e grafici piccoli',
   settings_language: 'Lingua / Language',
   theme_toggle: 'Tema chiaro / scuro',
   settings_retention: 'Durata della cronologia',
