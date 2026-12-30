@@ -212,6 +212,7 @@ export default {
   settings_title: 'Configurações',
   settings_saved: 'Salvo',
   close: 'Fechar',
+  motion_effects: 'Animar fundo e grafos pequenos',
   settings_language: 'Idioma / Language',
   theme_toggle: 'Tema claro / escuro',
   settings_retention: 'Retenção do histórico',

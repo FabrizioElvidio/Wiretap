@@ -12,11 +12,11 @@
  *     réel vient de `useWebSocket` ; l'état purement UI (nœud sélectionné,
  *     vue, panneaux) vit ici.
  */
-import { useState, useMemo, useEffect } from 'react'
+import { lazy, Suspense, useState, useMemo, useEffect } from 'react'
 import { Hexagon, Globe, Wifi, Smartphone, Monitor, Cpu, ShieldCheck, Radio, Zap, HelpCircle, AlertTriangle, Square, Play, Filter, Mic, Camera, Download, ShieldOff, AppWindow, Sun, Moon } from 'lucide-react'
 import ForceGraph from './graph/ForceGraph'
 import AuroraCurtain from './components/AuroraCurtain'
-import MapView from './map/MapView'
+const MapView = lazy(() => import('./map/MapView'))
 import AppsView from './components/AppsView'
 import Sidebar, { matchesFilter } from './components/Sidebar'
 import SearchBar from './components/SearchBar'
@@ -37,6 +37,7 @@ export default function App() {
   const { nodes, edges, lanDevices, packets, alerts, unread, clearUnread, status, bandwidth, capturing, captureError, toggleCapture, portFilter, updatePortFilter, excludedProcesses, updateProcessFilter, whitelistedIps, updateIpWhitelist, media, ssid, iface, watchlist, updateWatchlist, hostname } = useWebSocket(null)  // EN: null → resolves the dynamic port/scheme via wsBase()
                     // FR: null → résout port/schéma dynamiques via wsBase()
   const [selected, setSelected] = useState(null)
+  const [motion, setMotion] = useState(() => localStorage.getItem('wiretap_motion') === '1')
   const [view, setView] = useState('graph')
   const [showAlerts, setShowAlerts] = useState(false)
   const [showSettings, setShowSettings] = useState(false)
@@ -99,17 +100,19 @@ export default function App() {
   //     catégorie choisie (« Tracking », « HTTPS »…) ou un texte masque
   //     tous les autres nœuds. Le nœud « local » reste toujours (il ancre
   //     la disposition en étoile). Les exclusions de processus s'appliquent.
+  const filterAlerts = filter.category === 'alerted' ? alertedNodes : null
   const filteredNodes = useMemo(() => {
+    if (!excludedProcesses.length && filter.category === 'all' && !filter.text) return nodes
     const out = {}
     for (const [id, node] of Object.entries(nodes)) {
       if (id === 'local') { out[id] = node; continue }
       const procs = node.processes ? Object.keys(node.processes) : []
       if (procs.length > 0 && procs.every(p => excludedProcesses.includes(p))) continue
-      if (!matchesFilter(node, filter, alertedNodes)) continue
+      if (!matchesFilter(node, filter, filterAlerts)) continue
       out[id] = node
     }
     return out
-  }, [nodes, excludedProcesses, filter, alertedNodes])
+  }, [nodes, excludedProcesses, filter, filterAlerts])
 
   // EN: LAN devices obey the same filter in the graph — picking "Tracking"
   //     hides the local devices too; the sidebar keeps its own filtering.
@@ -126,13 +129,14 @@ export default function App() {
   }, [lanDevices, filter, alertedNodes])
 
   const filteredEdges = useMemo(() => {
+    if (filteredNodes === nodes && filteredLanDevices === lanDevices) return edges
     const visibleIds = new Set([...Object.keys(filteredNodes), ...Object.keys(filteredLanDevices)])
     const out = {}
     for (const [id, edge] of Object.entries(edges)) {
       if (visibleIds.has(edge.source) && visibleIds.has(edge.target)) out[id] = edge
     }
     return out
-  }, [edges, filteredNodes, filteredLanDevices])
+  }, [edges, nodes, lanDevices, filteredNodes, filteredLanDevices])
 
   const filteredPackets = useMemo(() =>
     excludedProcesses.length === 0
@@ -174,6 +178,7 @@ export default function App() {
        FR: La toile aurore couvre TOUTE la page — le canvas est derrière
            chaque vue et chaque carte bento ressort sur les rubans. */
     <AuroraCurtain
+      animated={motion}
       bands={5}
       noise={0.35}
       colors={['var(--aurora-a)', 'var(--aurora-b)', 'var(--aurora-c)']}
@@ -198,7 +203,7 @@ export default function App() {
       <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
         <div style={{ flex: 1, position: 'relative', overflow: 'hidden' }}>
           {view === 'graph' && (
-            <ForceGraph packets={filteredPackets}
+            <ForceGraph motion={motion} packets={filteredPackets}
               nodes={filteredNodes}
               edges={filteredEdges}
               lanDevices={filteredLanDevices}
@@ -208,7 +213,7 @@ export default function App() {
             />
           )}
           {view === 'map' && (
-            <MapView nodes={filteredNodes} onNodeClick={setSelected} />
+            <Suspense fallback={<div role="status">…</div>}><MapView nodes={filteredNodes} onNodeClick={setSelected} /></Suspense>
           )}
           {view === 'apps' && <AppsView nodes={filteredNodes} />}
 
@@ -245,7 +250,7 @@ export default function App() {
           )}
 
           {showSettings && (
-            <SettingsPanel onClose={() => setShowSettings(false)} lang={lang} setLang={setLang}
+            <SettingsPanel motion={motion} onMotion={v => { setMotion(v); localStorage.setItem("wiretap_motion", v ? "1" : "0") }} onClose={() => setShowSettings(false)} lang={lang} setLang={setLang}
               watchlist={watchlist} onWatchlist={updateWatchlist} iface={iface} />
           )}
 

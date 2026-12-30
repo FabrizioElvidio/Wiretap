@@ -9,7 +9,7 @@
  *     listes déroulantes appareils LAN + hôtes externes, et le flux de
  *     paquets récents.
  */
-import { useState } from 'react'
+import { memo, useState } from 'react'
 import { Wifi, Smartphone, Monitor, Tv, Cpu, HelpCircle, ShieldOff, Shield, Skull, PauseCircle, Microscope, Search } from 'lucide-react'
 import PrivacyScore from './PrivacyScore'
 import BandwidthChart from './BandwidthChart'
@@ -291,7 +291,7 @@ function Hint({ children, accent = 'var(--border)' }) {
 }
 
 /** EN: One row of the LAN device list. / FR: Une ligne de la liste d'appareils LAN. */
-function DeviceRow({ device }) {
+const DeviceRow = memo(function DeviceRow({ device }) {
   const { t } = useT()
   const Icon = DEVICE_ICONS[device.device_type] || HelpCircle
   return (
@@ -321,13 +321,13 @@ function DeviceRow({ device }) {
       </div>
     </div>
   )
-}
+})
 
 /** EN: One row of the external-host list. / FR: Une ligne de la liste d'hôtes externes. */
-function NodeRow({ node }) {
+const NodeRow = memo(function NodeRow({ node }) {
   const { t } = useT()
   return (
-    <div style={{ padding: '6px 16px', display: 'flex', alignItems: 'center', gap: 8, borderBottom: '1px solid var(--surface-2)' }}>
+    <div style={{ contentVisibility: 'auto', containIntrinsicSize: 'auto 38px', padding: '6px 16px', display: 'flex', alignItems: 'center', gap: 8, borderBottom: '1px solid var(--surface-2)' }}>
       <div style={{ width: 7, height: 7, borderRadius: '50%', background: CATEGORY_COLORS[node.category] || 'var(--text-dim)', flexShrink: 0 }} />
       <div style={{ flex: 1, minWidth: 0 }}>
         <div style={{ fontSize: 11, color: 'var(--text)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
@@ -338,7 +338,7 @@ function NodeRow({ node }) {
       <div style={{ fontSize: 10, color: 'var(--text-dim)', flexShrink: 0 }}>{fmt(node.bytes || 0)}</div>
     </div>
   )
-}
+})
 
 /**
  * EN: Incident-response actions — block a remote IP via /firewall/rules and
@@ -551,7 +551,7 @@ function NodeDetail({ node, onWhitelist }) {
 
 /** EN: One row of the packet feed — direction arrow, process, dst, size.
  *  FR: Une ligne du flux de paquets — flèche de direction, processus, dst, taille. */
-function PacketRow({ packet }) {
+const PacketRow = memo(function PacketRow({ packet }) {
   const out   = packet.direction === 'out'
   const color = out ? '#22c55e' : '#3b82f6'
   return (
@@ -568,4 +568,4 @@ function PacketRow({ packet }) {
       <span style={{ fontSize: 10, color: 'var(--text-faint)', flexShrink: 0 }}>{packet.size}B</span>
     </div>
   )
-}
+})

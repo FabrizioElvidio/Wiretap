@@ -522,6 +522,8 @@ export function AlertToasts({ alerts }) {
     if (!newOnes.length) return
 
     newOnes.forEach(a => prevIds.current.add(a.id))
+    // Bound notification history / Borner l’historique des notifications.
+    while (prevIds.current.size > 256) prevIds.current.delete(prevIds.current.keys().next().value)
 
     setVisible(prev => {
       const next = [...newOnes.map(a => ({ alert: a, dying: false })), ...prev].slice(0, 5)

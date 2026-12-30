@@ -212,6 +212,7 @@ export default {
   settings_title: '設定',
   settings_saved: '保存済み',
   close: '閉じる',
+  motion_effects: '背景と小さなグラフを動かす',
   settings_language: '言語 / Language',
   theme_toggle: 'ライト / ダークテーマ',
   settings_retention: '履歴保持期間',

@@ -212,6 +212,7 @@ export default {  // Navigation
   settings_title: 'Réglages',
   settings_saved: 'Enregistré',
   close: 'Fermer',
+  motion_effects: 'Animer le fond et les petits graphes',
   settings_language: 'Langue / Language',
   theme_toggle: 'Thème clair / sombre',
   settings_retention: 'Rétention de l\'historique',

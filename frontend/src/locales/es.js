@@ -210,6 +210,7 @@ export default {  // Navegación
   settings_title: 'Ajustes',
   settings_saved: 'Guardado',
   close: 'Cerrar',
+  motion_effects: 'Animar fondo y gráficos pequeños',
   settings_language: 'Idioma / Language',
   theme_toggle: 'Tema claro / oscuro',
   settings_retention: 'Retención del historial',
