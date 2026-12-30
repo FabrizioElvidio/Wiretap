@@ -950,11 +950,11 @@ def test_askmode_exempt_ips_installed_and_removed(monkeypatch):
     #     qui casse aussi le taint CodeQL d'injection d'argv.
     q_idx = next(i for i, c in enumerate(calls) if "NFQUEUE" in c)
     for ip in ("1.2.3.4/32", "5.6.7.8/32"):
-        ins = ["iptables", "-w", "-I", "OUTPUT", "-d", ip, "-j", "RETURN"]
+        ins = ["iptables", "-w", "3", "-A", "WIRETAP_ASK", "-d", ip, "-j", "RETURN"]
         assert ins in calls[:q_idx]
     am.stop()
     for ip in ("1.2.3.4/32", "5.6.7.8/32"):
-        assert ["iptables", "-w", "-D", "OUTPUT", "-d", ip, "-j",
+        assert ["iptables", "-w", "3", "-D", "WIRETAP_ASK", "-d", ip, "-j",
                 "RETURN"] in calls
 
 

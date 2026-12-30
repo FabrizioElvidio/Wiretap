@@ -2496,13 +2496,7 @@ def _load_settings() -> None:
     #     persisted opt-in is set AND the platform allows it.
     # FR: Ask-on-first-connect (NFQUEUE Linux) — démarré seulement si
     #     l'opt-in persisté est posé ET la plateforme le permet.
-    ask_mode.configure(
-        timeout=db.get_setting("ask_timeout", 15),
-        failopen=bool(db.get_setting("ask_failopen", False)))
-    if db.get_setting("ask_enabled", False):
-        ok, why = ask_mode.start(exempt_ips=sorted(_whitelisted_ips))
-        if not ok:
-            logger.warning("ask mode unavailable: %s", why)
+    _apply_ask_settings()
     # EN: Local SLM enrichment — loopback-only by construction, opt-in.
     # FR: Enrichissement SLM local — loopback par construction, opt-in.
     slm.configure(bool(db.get_setting("slm_enabled", False)),
@@ -2722,6 +2716,23 @@ async def get_media() -> dict:
     FR: Usage actuel micro/caméra (+ drapeau supported)."""
     return _media_state
 
+_ask_lock = asyncio.Lock()
+
+
+def _apply_ask_settings():
+    """EN: Use the same defaults and activation path at startup and on edits.
+    FR: Mêmes valeurs et même activation au démarrage et après modification."""
+    ask_mode.configure(timeout=db.get_setting("ask_timeout", 15),
+                       failopen=bool(db.get_setting("ask_failopen", False)))
+    if db.get_setting("ask_enabled", False):
+        ok, why = ask_mode.start(exempt_ips=sorted(_whitelisted_ips),
+                                 include_lan=db.get_setting("ask_include_lan", False))
+        if not ok:
+            logger.warning("ask mode unavailable: %s", why)
+    else:
+        ask_mode.stop()
+
+
 @app.get("/settings", dependencies=_AUTH)
 async def get_settings() -> dict:
     """EN: All persisted settings. / FR: Tous les réglages persistés."""
@@ -2739,7 +2750,30 @@ async def post_settings(body: SettingsBody) -> dict:
     #     non borné serait un vecteur d'inondation disque.
     if len(body.settings) > 256:
         raise HTTPException(400, "too many settings keys (max 256)")
+    ask_keys = {"ask_enabled", "ask_timeout", "ask_failopen", "ask_include_lan"}
+    edits = ask_keys.intersection(body.settings)
+    if edits:
+        async with _ask_lock:
+            for name in edits:
+                value = body.settings[name]
+                if name == "ask_timeout":
+                    if type(value) is not int or not 3 <= value <= 120:
+                        raise HTTPException(422, "ask_timeout: 3–120")
+                elif type(value) is not bool:
+                    raise HTTPException(422, f"{name}: boolean required")
+            if "ask_include_lan" in edits and ask_mode.status()["running"]:
+                raise HTTPException(409, "Disable Ask before changing LAN scope")
+            for name in edits:
+                await asyncio.to_thread(db.set_setting, name, body.settings[name])
+            if "ask_enabled" in edits:
+                await asyncio.to_thread(_apply_ask_settings)
+            else:
+                ask_mode.configure(timeout=body.settings.get("ask_timeout"),
+                                   failopen=body.settings.get("ask_failopen"))
+            ask_state = await ask_status()
     for key, value in body.settings.items():
+        if key in edits:
+            continue
         await loop.run_in_executor(None, db.set_setting, key, value)
         # EN: Live-apply settings the detector reads dynamically — no restart
         #     needed for the upload threshold to take effect.
@@ -2765,24 +2799,8 @@ async def post_settings(body: SettingsBody) -> dict:
                                db.get_setting("syslog_addr", "") or "",
                                db.get_setting("syslog_format", "rfc3164")
                                or "rfc3164", __version__)
-        if key == "ask_enabled":
-            # EN: Live toggle of NFQUEUE ask mode — stop is always safe;
-            #     start reports platform availability honestly.
-            # FR: Bascule à chaud du mode ask NFQUEUE — stop toujours sûr ;
-            #     start rapporte honnêtement la disponibilité plateforme.
-            if value:
-                ok, why = ask_mode.start(
-                    exempt_ips=sorted(_whitelisted_ips))
-                if not ok:
-                    logger.warning("ask mode unavailable: %s", why)
-            else:
-                ask_mode.stop()
         if key == "gossip_peers":
             peer_sync.configure(value if isinstance(value, list) else [])
-        if key in ("ask_timeout", "ask_failopen"):
-            ask_mode.configure(
-                timeout=db.get_setting("ask_timeout", 15),
-                failopen=bool(db.get_setting("ask_failopen", False)))
         if key == "kill_switch_enabled":
             # EN: Live toggle — UPLOAD_SPIKE stops alerting only and
             #     installs a real firewall block on the remote IP.
@@ -2811,6 +2829,10 @@ async def post_settings(body: SettingsBody) -> dict:
                           db.get_setting("slm_model", "") or "",
                           db.get_setting("slm_mode", "") or "",
                           db.get_setting("slm_model_path", "") or "")
+    if edits:
+        requested = body.settings.get("ask_enabled", ask_state["running"])
+        applied = ask_state["running"] == requested and not ask_state.get("error")
+        return {"ok": applied, "ask": ask_state}
     return {"ok": True}
 
 

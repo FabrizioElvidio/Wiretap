@@ -256,7 +256,7 @@ class NfqSocket:
         assert self._fd is not None
         self._fd.settimeout(timeout)
         try:
-            data = self._fd.recv(65535)
+            data = self._fd.recv(131072)
         except TimeoutError:
             return []
         out = []

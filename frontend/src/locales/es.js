@@ -454,6 +454,7 @@ export default {  // Navegación
   sl_title: 'Salida syslog',
   sl_hint: 'Reenvía alertas warning/críticas a un colector syslog (RFC 3164, UDP o tcp://). Opt-in — nada se envía hasta definir una dirección.',
   sl_ph: 'host:puerto o tcp://host:puerto',
+  ask_lan: 'Incluir LAN (cambiar al desactivar)',
   ask_title: 'Ask-on-connect',
   ask_hint: 'Retener nuevos flujos salientes hasta que permitas/niegues — la ventana estilo Little Snitch. Requiere Linux + NFQUEUE + root.',
   ask_timeout: 'Tiempo límite',
