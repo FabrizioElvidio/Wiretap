@@ -456,6 +456,7 @@ export default {
   sl_title: 'Syslog 输出',
   sl_hint: '将警告/严重告警转发到 syslog 收集器（RFC 3164，UDP 或 tcp://）。可选开启 — 未设置地址前不发送任何数据。',
   sl_ph: '主机:端口 或 tcp://主机:端口',
+  ask_lan: '包含局域网（关闭时更改）',
   ask_title: '连接询问',
   ask_hint: '将新出站连接挂起，直到您允许/拒绝 — 类似 Little Snitch 的弹窗。需要 Linux + NFQUEUE + root。',
   ask_timeout: '超时',

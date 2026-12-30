@@ -121,6 +121,13 @@ sudo docker run --network host --cap-add NET_ADMIN --cap-add NET_RAW \
 
 Or `sudo docker compose up --build` from a clone. Token printed once at startup (`cat data/api_token.txt`), then open `http://localhost:8000/?token=TOKEN`.
 
+## Linux Ask-on-connect
+
+In Settings, enable Ask-on-connect and check for NFQUEUE 7. A saved
+preference alone does not confirm activation. Use a local console.
+See [Linux Ask diagnostics](docs/FIREWALL.md#linux-ask-diagnostics--diagnostic-linux)
+for exemptions, timeout policy and firewall interaction.
+
 ## Development
 
 Python 3.11+ · Node 18+ · Npcap on Windows · admin terminal for capture.

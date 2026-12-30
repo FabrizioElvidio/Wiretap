@@ -460,6 +460,7 @@ export default {  // Navigation
   sl_title: 'Invio a syslog',
   sl_hint: 'Inoltra le segnalazioni e gli avvisi critici a un raccoglitore syslog (RFC 3164, UDP o tcp://). Facoltativo: non si invia nulla finché non imposti un indirizzo.',
   sl_ph: 'host:porta oppure tcp://host:porta',
+  ask_lan: 'Includi LAN (modifica da disattivato)',
   ask_title: 'Chiedi prima di collegarti',
   ask_hint: 'Trattiene le nuove connessioni in uscita finché non le permetti o le neghi. Richiede Linux, NFQUEUE e root.',
   ask_timeout: 'Tempo massimo',

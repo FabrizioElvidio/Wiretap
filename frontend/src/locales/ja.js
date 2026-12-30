@@ -456,6 +456,7 @@ export default {
   sl_title: 'Syslog出力',
   sl_hint: '警告/重大アラートをsyslogコレクターへ転送（RFC 3164、UDPまたはtcp://）。オプトイン — アドレス未設定では送信しません。',
   sl_ph: 'host:port または tcp://host:port',
+  ask_lan: 'LAN を含める（オフ時に変更）',
   ask_title: 'Ask-on-Connect',
   ask_hint: '新規送信フローを許可/拒否まで保留 — Little Snitch式プロンプト。Linux + NFQUEUE + root が必要。',
   ask_timeout: 'タイムアウト',

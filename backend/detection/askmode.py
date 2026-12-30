@@ -6,7 +6,7 @@ EN: The honest user-mode slice of "ask before letting a new outbound flow
     out" — no kernel driver needed on Linux thanks to NFQUEUE: packets
     matching an iptables rule are handed to a user-space verdict socket
     that can ACCEPT or DROP them. We divert the FIRST outbound packet of
-    each unseen (remote_ip, remote_port, proto) flow into queue 7, hold it
+    each unseen (process, remote_ip, remote_port, proto) flow into queue 7, hold it
     pending the analyst's decision via the API, then apply the verdict.
     Decisions persist per flow-key for the session, so only the first
     packet of each flow ever waits.
@@ -45,7 +45,10 @@ FR: La tranche user-mode honnête du « demander avant de laisser sortir un
 
 from __future__ import annotations
 
+import ipaddress
 import logging
+import shutil
+import subprocess
 import os
 import platform
 import threading
@@ -78,10 +81,37 @@ def available() -> tuple[bool, str]:
                       "callouts — see contrib/)"
     if os.geteuid() != 0:
         return False, "needs root (CAP_NET_ADMIN) for iptables + NFQUEUE"
-    import shutil
     if shutil.which("iptables") is None:
         return False, "iptables binary not found"
+    if os.path.exists("/proc/net/if_inet6") and not shutil.which("ip6tables"):
+        return False, "IPv6 enabled but ip6tables binary not found"
     return True, ""
+
+
+def _rules(exempt, include_lan):
+    # EN: Populate our private chains before attaching them. RETURN resumes
+    # the caller's OUTPUT policy. Never insert exemptions directly in OUTPUT.
+    # FR: Préparer les chaînes privées avant de les raccorder. RETURN reprend
+    # le traitement dans OUTPUT sans court-circuiter les règles existantes.
+    chain = "WIRETAP_ASK"
+    tables = [("iptables", 4, ["127.0.0.0/8"], ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"])]
+    if os.path.exists("/proc/net/if_inet6"):
+        tables.append(("ip6tables", 6, ["::1/128"], ["fc00::/7", "fe80::/10"]))
+    for tool, version, local, private in tables:
+        cmd = [tool, "-w", "3"]
+        yield cmd + ["-N", chain]
+        append = cmd + ["-A", chain]
+        yield append + ["-o", "lo", "-j", "RETURN"]
+        if not include_lan:
+            local.extend(private)
+        local.extend(ip for ip in exempt if ipaddress.ip_network(ip).version == version)
+        for ip in dict.fromkeys(local):
+            yield append + ["-d", ip, "-j", "RETURN"]
+        for proto in (["-p", "tcp", "--syn"], ["-p", "udp"]):
+            yield append + proto + ["-m", "conntrack", "--ctstate", "NEW",
+                                    "-j", "NFQUEUE", "--queue-num", str(_QUEUE_NUM)]
+    for tool, *_ in tables:
+        yield [tool, "-w", "3", "-A", "OUTPUT", "-j", chain]
 
 
 class AskMode:
@@ -106,6 +136,8 @@ class AskMode:
         self._failopen = failopen
         self._nfq = None                     # EN: NfqSocket / FR: NfqSocket
         self._thread: threading.Thread | None = None
+        self._lifecycle = threading.RLock()
+        self._error = ""
         self._running = False
         # EN: flow-key → [event, packet_id, ts] pending verdict;
         #     decided flow-key → allow verdict
@@ -144,11 +176,18 @@ class AskMode:
         if failopen is not None:
             self._failopen = bool(failopen)
 
-    def start(self, exempt_ips: list | None = None) -> tuple[bool, str]:
-        """EN: `exempt_ips` get iptables RETURN rules before the NFQUEUE
-        jump so "allow always" verdicts survive restarts — bounded to 64.
-        FR: `exempt_ips` reçoivent des règles RETURN avant le saut NFQUEUE
-        — les verdicts « autoriser toujours » survivent au redémarrage."""
+    def start(self, exempt_ips: list | None = None, *, include_lan=False) -> tuple[bool, str]:
+        with self._lifecycle:
+            if self._running:
+                return not self._error, self._error
+            if self._installed:
+                self.stop()
+                if self._installed:
+                    return False, self._error
+            ok, self._error = self._start(exempt_ips, include_lan)
+            return ok, self._error
+
+    def _start(self, exempt_ips, include_lan):
         ok, why = available()
         if not ok:
             return False, why
@@ -158,7 +197,6 @@ class AskMode:
         # FR: Les IP exemptées deviennent `iptables -d <valeur>` — même
         #     sans shell, une valeur forgée pourrait injecter des options
         #     iptables. Seules des adresses/préfixes littéraux passent.
-        import ipaddress
         self._exempt = []
         for ip in (exempt_ips or [])[:64]:
             try:
@@ -170,7 +208,6 @@ class AskMode:
                     str(ipaddress.ip_network(str(ip), strict=False)))
             except ValueError:
                 continue
-        import subprocess
 
         from .nfqueue import NfqSocket
         try:
@@ -184,133 +221,80 @@ class AskMode:
             finally:
                 self._nfq = None
             return False, f"nfqueue bind failed: {e}"
-        # EN: Divert outbound SYN/non-established flows into queue 7 —
-        #     private ranges exempt so the LAN/UI never stalls.
-        # FR: Détourne les flux sortants non établis vers la file 7 —
-        #     plages privées exemptées pour ne pas geler le LAN/l'UI.
-        cmds = [
-            ["iptables", "-w", "-I", "OUTPUT", "-o", "lo", "-j", "RETURN"],
-            ["iptables", "-w", "-I", "OUTPUT", "-m", "conntrack",
-             "--ctstate", "ESTABLISHED,RELATED", "-j", "RETURN"],
-            ["iptables", "-w", "-I", "OUTPUT", "-d", "127.0.0.0/8",
-             "-j", "RETURN"],
-            ["iptables", "-w", "-I", "OUTPUT", "-d", "10.0.0.0/8",
-             "-j", "RETURN"],
-            ["iptables", "-w", "-I", "OUTPUT", "-d", "172.16.0.0/12",
-             "-j", "RETURN"],
-            ["iptables", "-w", "-I", "OUTPUT", "-d", "192.168.0.0/16",
-             "-j", "RETURN"],
-            ["iptables", "-w", "-I", "OUTPUT", "-j", "NFQUEUE",
-             "--queue-num", str(_QUEUE_NUM)],
-        ]
-        # EN: Per-IP exemptions ride BEFORE the queue jump — they keep the
-        #     LAN/UI exemption insertion order intact.
-        # FR: Les exemptions par IP précèdent le saut — l'ordre d'insertion
-        #     des exemptions LAN/UI est préservé.
-        for ip in self._exempt:
-            cmds.insert(len(cmds) - 1,
-                        ["iptables", "-w", "-I", "OUTPUT", "-d", ip,
-                         "-j", "RETURN"])
-        # EN: Rules land one at a time — track each inserted rule so a
-        #     mid-sequence failure rolls back EVERYTHING it already
-        #     planted (a stranded NFQUEUE jump would wedge the host's
-        #     outbound traffic until reboot).
-        # FR: Les règles atterrissent une à une — suivre chaque insertion
-        #     pour qu'un échec à mi-parcours annule TOUT ce qui a été posé
-        #     (un saut NFQUEUE orphelin bloquerait le trafic sortant de
-        #     l'hôte jusqu'au reboot).
-        inserted: list[list[str]] = []
-        for c in cmds:
-            try:
-                subprocess.run(c, timeout=10, check=False,
-                               capture_output=True, **spawn_kwargs())
-                inserted.append(c)
-            except OSError as e:
-                self._rollback_rules(inserted)
-                try:
-                    if self._nfq is not None:
-                        self._nfq.close()
-                finally:
-                    self._nfq = None
-                return False, f"iptables failed: {e}"
-        # EN: Remember EVERY rule planted — stop() removes the full set,
-        #     not just the queue jump + exemptions (repeated start/stop
-        #     cycles used to stack stale RETURN rules on OUTPUT).
-        # FR: Retenir CHAQUE règle posée — stop() retire l'ensemble
-        #     complet, pas seulement le saut + exemptions (les cycles
-        #     start/stop empilaient des règles RETURN périmées sur OUTPUT).
-        self._installed = inserted
-        self._rule_installed = True
-        self._running = True
-        self._thread = threading.Thread(target=self._run, daemon=True,
-                                        name="wiretap-askmode")
-        self._thread.start()
+        try:
+            for cmd in _rules(self._exempt, include_lan):
+                subprocess.run(cmd, check=True, timeout=10, capture_output=True,
+                               text=True, **spawn_kwargs())
+                self._installed.append(cmd)
+            self._rule_installed = True
+            self._running = True
+            self._thread = threading.Thread(target=self._run, args=(self._nfq,),
+                                            daemon=True, name="wiretap-askmode")
+            self._thread.start()
+        except (OSError, subprocess.SubprocessError, RuntimeError) as e:
+            self.stop()
+            detail = getattr(e, "stderr", None) or str(e)
+            suffix = f" ({self._error})" if self._error else ""
+            return False, f"Ask startup failed: {str(detail).strip()[:300]}{suffix}"
         return True, ""
 
-    def _run(self) -> None:
+    def _run(self, listener) -> None:
         try:
-            while self._running:
-                # EN: 0.5 s timeout keeps the loop interruptible; each
-                #     packet is handled inline (fast) or handed to a
-                #     per-flow waiter thread for the async verdict.
-                # FR: Timeout 0,5 s pour une boucle interruptible ;
-                #     chaque paquet est traité directement ou remis à un
-                #     thread d'attente dédié.
-                for pid, payload in self._nfq.recv_packets(0.5):
+            while self._running and self._nfq is listener:
+                for pid, payload in listener.recv_packets(0.5):
+                    if not self._running or self._nfq is not listener:
+                        return
                     self._handle(pid, payload)
-        except Exception as e:                     # noqa: BLE001
-            logger.warning("askmode nfqueue loop ended: %s", e)
-        finally:
-            self._running = False
+        except Exception as e:
+            with self._lifecycle:
+                if self._nfq is listener:
+                    self.stop()
+                    self._error = f"NFQUEUE stopped: {e} {self._error}".strip()
+                    logger.warning("%s", self._error)
 
     @staticmethod
-    def _rollback_rules(inserted: list[list[str]]) -> None:
-        """EN: Undo partial rule installation — every `-I` insert becomes
-            the mirror `-D` delete, applied in reverse order so dependant
-            entries unwind cleanly. Best-effort, never raises.
-        FR: Annuler une installation partielle — chaque `-I` devient le
-            `-D` miroir, appliqué en ordre inverse. Au mieux, ne lève jamais."""
-        import subprocess
-        for c in reversed(inserted):
-            rm = ["-D" if a == "-I" else a for a in c]
+    def _rollback_rules(inserted, *, serving=False):
+        # EN: Invert only successful operations. Detach first, delete chains last.
+        # FR: Annuler uniquement les opérations réussies, détacher avant de supprimer.
+        remaining = []
+        for offset, cmd in enumerate(reversed(inserted)):
+            rm = [{"-N": "-X", "-A": "-D", "-I": "-D"}.get(a, a) for a in cmd]
             try:
-                subprocess.run(rm, timeout=10, check=False,
-                               capture_output=True, **spawn_kwargs())
-            except OSError:
-                pass
+                subprocess.run(rm, timeout=10, check=True, capture_output=True,
+                               **spawn_kwargs())
+            except (OSError, subprocess.SubprocessError) as exc:
+                logger.warning("Ask cleanup failed: %s", exc)
+                # EN: Keep the listener and rules intact if still attached.
+                # FR: Conserver le lecteur et les règles si la file reste reliée.
+                if serving and "OUTPUT" in cmd:
+                    return inserted[:len(inserted) - offset] + remaining[::-1]
+                remaining.append(cmd)
+        return remaining[::-1]
 
     def stop(self) -> None:
-        self._running = False
-        with self._lock:
-            pending = list(self._pending.values())
-            self._pending.clear()
-            self._decided.clear()
-        # EN: Verdict every held packet BEFORE closing — an unverdicted
-        #     packet dies with the socket; apply the fail-open policy so
-        #     shutdown semantics stay explicit.
-        # FR: Verdicter chaque paquet retenu AVANT de fermer — sans verdict
-        #     il meurt avec le socket ; on applique la politique fail-open.
-        for ent in pending:
-            try:
-                if self._nfq is not None:
-                    self._nfq.verdict(ent[1], self._failopen)
-            except Exception:                      # noqa: BLE001
-                pass
-            ent[0].set()
-        try:
+        with self._lifecycle:
+            serving = bool(self._running and self._thread and self._thread.is_alive()
+                           and self._thread is not threading.current_thread())
+            self._installed = self._rollback_rules(self._installed, serving=serving)
+            if serving and any("OUTPUT" in cmd for cmd in self._installed):
+                self._error = "Ask still attached. Retry disabling Ask before exiting."
+                return
+            self._rule_installed = any("OUTPUT" in cmd for cmd in self._installed)
+            self._error = "Ask rule cleanup incomplete" if self._installed else ""
+            self._running = False
+            if self._thread and self._thread.is_alive() and self._thread is not threading.current_thread():
+                self._thread.join(timeout=1)
+            self._thread = None
+            with self._lock:
+                pending = list(self._pending.values())
+                self._pending.clear()
+                self._decided.clear()
+            for ent in pending:
+                ent[0].set()
+                self._verdict(ent[1], self._failopen)
             if self._nfq is not None:
                 self._nfq.close()
-        except Exception:                          # noqa: BLE001
-            pass
-        if self._rule_installed:
-            # EN: Mirror-delete every rule start() planted — jump AND all
-            #     the RETURN exemptions, in reverse insertion order.
-            # FR: Suppression miroir de toutes les règles posées par
-            #     start() — saut ET toutes les exemptions RETURN, en
-            #     ordre inverse d'insertion.
-            self._rollback_rules(self._installed)
-            self._installed = []
-            self._rule_installed = False
+                self._nfq = None
 
     # ── verdict path / chemin du verdict ─────────────────────────────────
 
@@ -329,8 +313,7 @@ class AskMode:
                 l4 = payload[ihl:]
             elif ver == 6:
                 proto = payload[6]
-                dst = ":".join(f"{payload[24+i]:02x}{payload[25+i]:02x}"
-                               for i in range(0, 16, 2))
+                dst = str(ipaddress.IPv6Address(payload[24:40]))
                 l4 = payload[40:]
             else:
                 return None
@@ -477,7 +460,7 @@ class AskMode:
 
     def status(self) -> dict:
         with self._lock:
-            return {"running": self._running,
+            return {"running": self._running, "error": self._error,
                     "queue": _QUEUE_NUM if self._rule_installed else None,
                     "pending": len(self._pending),
                     "decided": len(self._decided),

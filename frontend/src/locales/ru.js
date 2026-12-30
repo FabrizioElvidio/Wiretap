@@ -456,6 +456,7 @@ export default {
   sl_title: 'Вывод syslog',
   sl_hint: 'Пересылать алерты warning/critical сборщику syslog (RFC 3164, UDP или tcp://). Opt-in — ничего не отправляется, пока адрес не задан.',
   sl_ph: 'хост:порт или tcp://хост:порт',
+  ask_lan: 'Включить локальную сеть (менять при выключенном режиме)',
   ask_title: 'Ask-on-connect',
   ask_hint: 'Удерживает новые исходящие потоки до вашего разрешить/запретить — как Little Snitch. Нужны Linux + NFQUEUE + root.',
   ask_timeout: 'Таймаут',

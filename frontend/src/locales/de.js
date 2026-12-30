@@ -456,6 +456,7 @@ export default {
   sl_title: 'Syslog-Ausgabe',
   sl_hint: 'Warn-/Kritisch-Alarme an einen Syslog-Kollektor weiterleiten (RFC 3164, UDP oder tcp://). Opt-in — nichts wird gesendet, bis eine Adresse gesetzt ist.',
   sl_ph: 'host:port oder tcp://host:port',
+  ask_lan: 'LAN einschließen (nur im ausgeschalteten Zustand ändern)',
   ask_title: 'Ask-on-Connect',
   ask_hint: 'Neue ausgehende Flüsse zurückhalten, bis Sie erlauben/verweigern — wie Little Snitch. Linux + NFQUEUE + Root nötig.',
   ask_timeout: 'Timeout',

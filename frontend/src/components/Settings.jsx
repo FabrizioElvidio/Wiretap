@@ -17,6 +17,13 @@ import { Settings as SettingsIcon, X, FolderOpen, Download, ShieldCheck } from '
 import { useT, LANGS, LANG_NAMES } from '../i18n'
 import { apiBase, authHeaders } from '../api'
 
+export async function readAskResponse(response) {
+  if (!response.ok) throw new Error('HTTP ' + response.status)
+  const data = await response.json()
+  if (typeof data.ask?.running !== 'boolean') throw new Error('Ask status unavailable')
+  return data.ask
+}
+
 export function SettingsButton({ onClick }) {
   return (
     <button onClick={onClick} aria-label="Settings / Réglages" style={{
@@ -58,6 +65,8 @@ export function SettingsPanel({ onClose, lang, setLang, watchlist = [], onWatchl
   const [sbPath, setSbPath] = useState('')
   const [sbResult, setSbResult] = useState(null)
   const [askStatus, setAskStatus] = useState(null)
+  const [askBusy, setAskBusy] = useState(false)
+  const [askError, setAskError] = useState('')
 
   useEffect(() => {
     ;(async () => {
@@ -69,7 +78,7 @@ export function SettingsPanel({ onClose, lang, setLang, watchlist = [], onWatchl
           fetch(`${base}/geo/status`, { headers }).then(r => r.json()),
           fetch(`${base}/capture/interfaces`, { headers }).then(r => r.json()),
           fetch(`${base}/remote/pairing`, { headers }).then(r => r.json()),
-          fetch(`${base}/security/ask`, { headers }).then(r => r.json())
+          fetch(`${base}/security/ask`, { headers }).then(r => r.ok ? r.json() : null)
             .catch(() => null),
         ])
         setSettings(s.settings || {})
@@ -204,13 +213,61 @@ export function SettingsPanel({ onClose, lang, setLang, watchlist = [], onWatchl
     if (r.ok) setDnsfw(await r.json())
   }
 
+  // EN: A persisted preference and a running kernel queue are distinct.
+  // FR: La préférence enregistrée et la file active sont deux états distincts.
+  async function saveAsk(key, value) {
+    setAskBusy(true)
+    setAskError('')
+    setSaved(false)
+    try {
+      const base = await apiBase()
+      const headers = await authHeaders({ 'Content-Type': 'application/json' })
+      const response = await fetch(base + '/settings', {
+        method: 'POST', headers, body: JSON.stringify({ settings: { [key]: value } }),
+      })
+      const result = await readAskResponse(response)
+      setSettings(s => ({ ...s, [key]: key === "ask_enabled" && result.running ? true : value }))
+      setAskStatus(result)
+      if (!result.error && result.running === (key === 'ask_enabled' ? value : !!settings?.ask_enabled)) {
+        setSaved(true)
+        setTimeout(() => setSaved(false), 1500)
+      }
+    } catch (e) {
+      setAskError(String(e.message || e))
+    } finally {
+      setAskBusy(false)
+    }
+  }
+
+  useEffect(() => {
+    if (!settings?.ask_enabled || askBusy) return
+    let cancelled = false
+    let timer
+    async function refresh() {
+      try {
+        const base = await apiBase()
+        const res = await fetch(base + '/security/ask', { headers: await authHeaders() })
+        if (!res.ok) throw new Error('HTTP ' + res.status)
+        const state = await res.json()
+        if (!cancelled) setAskStatus(state)
+      } catch (e) {
+        if (!cancelled) setAskStatus({ error: String(e.message || e) })
+        return
+      }
+      if (!cancelled) timer = setTimeout(refresh, 5000)
+    }
+    timer = setTimeout(refresh, 5000)
+    return () => { cancelled = true; clearTimeout(timer) }
+  }, [settings?.ask_enabled, askBusy])
+
   async function save(key, value) {
     const base = await apiBase()
-    await fetch(`${base}/settings`, {
+    const response = await fetch(`${base}/settings`, {
       method: 'POST',
       headers: await authHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({ settings: { [key]: value } }),
     })
+    if (!response.ok) return
     setSaved(true)
     setTimeout(() => setSaved(false), 1500)
   }
@@ -951,12 +1008,9 @@ export function SettingsPanel({ onClose, lang, setLang, watchlist = [], onWatchl
               <div style={label}>{t('ask_title')}</div>
               <div style={hint}>{t('ask_hint')}</div>
             </div>
-            <button
-              onClick={() => {
-                const v = !settings?.ask_enabled
-                setSettings(s => ({ ...s, ask_enabled: v }))
-                save('ask_enabled', v)
-              }}
+            <button disabled={askBusy || !settings}
+              aria-label={t('ask_title')}
+              onClick={() => saveAsk('ask_enabled', !settings?.ask_enabled)}
               role="switch" aria-checked={!!settings?.ask_enabled}
               style={{
                 width: 36, height: 20, borderRadius: 10, border: 'none',
@@ -971,15 +1025,22 @@ export function SettingsPanel({ onClose, lang, setLang, watchlist = [], onWatchl
               }} />
             </button>
           </div>
+          <label style={hint}>
+            <input type="checkbox" disabled={askBusy || !!settings?.ask_enabled}
+              checked={!!settings?.ask_include_lan}
+              onChange={e => saveAsk('ask_include_lan', e.target.checked)} />
+            {t('ask_lan')}
+          </label>
+          {askBusy && <span role="status"> … </span>}
+          {(askError || askStatus?.error) && (
+            <div role="alert" style={hint}>{t('status_error')}: {askError || askStatus.error}</div>
+          )}
+          {askStatus?.running && !askStatus.error && <div role="status" style={hint}>✓ NFQUEUE {askStatus.queue}</div>}
           {settings?.ask_enabled && (
             <div style={{ display: 'flex', gap: 8, marginTop: 8, alignItems: 'center' }}>
               <select
                 value={settings?.ask_timeout ?? 15}
-                onChange={e => {
-                  const v = +e.target.value
-                  setSettings(s => ({ ...s, ask_timeout: v }))
-                  save('ask_timeout', v)
-                }}
+                disabled={askBusy} onChange={e => saveAsk('ask_timeout', +e.target.value)}
                 aria-label={t('ask_timeout')}
                 style={{ background: 'var(--bg)', border: '1px solid var(--border)', borderRadius: 6, color: 'var(--text)', padding: '4px 8px', fontSize: 11 }}
               >
@@ -991,16 +1052,13 @@ export function SettingsPanel({ onClose, lang, setLang, watchlist = [], onWatchl
                 <input
                   type="checkbox"
                   checked={!!settings?.ask_failopen}
-                  onChange={e => {
-                    setSettings(s => ({ ...s, ask_failopen: e.target.checked }))
-                    save('ask_failopen', e.target.checked)
-                  }}
+                  disabled={askBusy} onChange={e => saveAsk('ask_failopen', e.target.checked)}
                 />
                 {t('ask_failopen')}
               </label>
             </div>
           )}
-          {askStatus && !askStatus.available && (
+          {askStatus && askStatus.available === false && (
             <div style={{ ...hint, marginTop: 4 }}>{t('ask_unavailable')}: {askStatus.reason}</div>
           )}
           {askStatus?.available && askStatus?.running === false && settings?.ask_enabled && (

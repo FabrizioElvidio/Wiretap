@@ -460,6 +460,7 @@ export default {  // Navigation
   sl_title: 'Syslog output',
   sl_hint: 'Forward warning/critical alerts to a syslog collector (RFC 3164, UDP or tcp://). Opt-in — nothing is sent until an address is set.',
   sl_ph: 'host:port or tcp://host:port',
+  ask_lan: 'Include LAN (change while off)',
   ask_title: 'Ask-on-connect',
   ask_hint: 'Hold new outbound flows until you allow/deny — the Little Snitch-style prompt. Linux + NFQUEUE + root required.',
   ask_timeout: 'Timeout',

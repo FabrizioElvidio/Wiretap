@@ -586,3 +586,23 @@ honnêtement et n'envoient jamais de données hors de la machine :
   toujours refuser (`permanent=true` → l'IP rejoint `whitelisted_ips`
   ou une règle de blocage persistée, et les IP whitelistées reçoivent
   une exemption iptables RETURN pour ne plus jamais être demandées).
+
+### Linux Ask diagnostics / Diagnostic Linux
+
+`ask_enabled` is the saved preference. Check `GET /security/ask` for
+`running`, queue 7 and `error`. Availability checks prerequisites only.
+The same status accompanies Ask settings writes. Timeout defaults to 15 s
+and drops unanswered packets. Change `ask_include_lan` while disabled.
+Default exclusions are loopback, RFC 1918, IPv6 ULA and IPv6 link-local.
+The filter appends an OUTPUT jump to WIRETAP_ASK for each enabled IP family.
+Earlier terminal rules can preempt it. Only NEW TCP SYN and NEW UDP are
+queued. Other firewall chains still apply. Disable before firewall reloads
+or upgrades. A hard crash can leave queue rules until manual cleanup.
+Use a local console when testing.
+
+`ask_enabled` est la préférence enregistrée. Vérifier `running`, la file 7
+et `error` via `GET /security/ask`. Le délai par défaut est de 15 secondes
+avec rejet. Modifier `ask_include_lan` à l’arrêt. Seuls les nouveaux SYN TCP
+et flux UDP passent par WIRETAP_ASK en fin de chaîne OUTPUT. Une règle
+terminale précédente peut empêcher le filtrage. Désactiver avant de
+recharger le pare-feu. Un arrêt brutal peut laisser des règles en place.
